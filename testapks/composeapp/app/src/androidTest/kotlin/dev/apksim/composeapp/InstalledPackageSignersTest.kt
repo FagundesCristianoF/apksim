@@ -163,6 +163,46 @@ class InstalledPackageSignersTest {
     }
   }
 
+  /** An archive with a v1 signature alone, which its entries' digests make up: checked like the others, installed or not. */
+  @Suppress("DEPRECATION")
+  @Test fun anArchiveSignedWithV1AloneIsCheckedToo() {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val signed = instrumentation.context.assets.open("signing/v1-rsa.apk").use { it.readBytes() }
+    // A stored entry, so the changed archive is still a readable one.
+    val at = String(signed, Charsets.ISO_8859_1).indexOf("a stored entry")
+    assertTrue(at > 0)
+    val changed = signed.clone().also { it[at] = 'A'.code.toByte() }
+    val file = java.io.File(instrumentation.targetContext.cacheDir, "v1.apk")
+    fun archive(bytes: ByteArray): PackageInfo? {
+      file.writeBytes(bytes)
+      return pm.getPackageArchiveInfo(file.path, modern or legacy)
+    }
+    fun check() {
+      val info = archive(signed)!!
+      assertEquals(SigningInfo.VERSION_JAR, info.signingInfo!!.schemeVersion)
+      assertArrayEquals(info.signatures!!.single().toByteArray(), info.signingInfo!!.apkContentsSigners.single().toByteArray())
+      assertNull(archive(changed))
+    }
+    try {
+      check()
+      assumeTrue(System.getProperty("apksim.apk") != null)
+      val shadow = Class.forName("org.robolectric.shadow.api.Shadow", true, PackageManager::class.java.classLoader)
+        .getMethod("extract", Any::class.java).invoke(null, pm)!!
+      val installed = PackageInfo().apply {
+        packageName = "dev.apksim.signed"
+        applicationInfo = android.content.pm.ApplicationInfo().also { it.packageName = packageName; it.sourceDir = file.path }
+      }
+      shadow.javaClass.getMethod("installPackage", PackageInfo::class.java).invoke(shadow, installed)
+      try {
+        check()
+      } finally {
+        shadow.javaClass.getMethod("removePackage", String::class.java).invoke(shadow, installed.packageName)
+      }
+    } finally {
+      file.delete()
+    }
+  }
+
   /** The certificate of the file, also for a file that is an installed package's APK. */
   @Suppress("DEPRECATION")
   @Test fun archiveHasItsSigner() {

@@ -116,7 +116,8 @@ On Linux there is no window, Metal or VideoToolbox: rendering and shaders run on
 | Offscreen GLES in test runs | ANGLE on Metal | Mesa, in software |
 | MediaCodec video | VideoToolbox: H.264, HEVC | libavcodec: H.264. The published image has no HEVC or VP9 decoder; an image you build can add them |
 | WebRTC's H.264 (`org.webrtc`) | VideoToolbox | libavcodec |
-| MediaCodec audio | AudioToolbox | libavcodec: AAC and MP3 |
+| MediaCodec audio | AudioToolbox: AAC, MP3, Opus | libavcodec: AAC and MP3; libopus: Opus |
+| MediaCodec encoders | AAC-LC (AudioToolbox), H.264 (VideoToolbox) | AAC-LC (libavcodec), H.264 baseline (OpenH264) |
 | Sound | Played | Nothing is played aloud, but an app's sound reaches an `apksim serve` tab (as Opus, encoded with libopus, where the browser decodes it) |
 | App native code | `lib/arm64-v8a` | The host's: `lib/x86_64` or `lib/arm64-v8a` |
 | Sandbox | `sandbox-exec` | The container |
@@ -139,4 +140,6 @@ for:
 ## Build and configure the image
 
 [The Linux image reference](linux-docker.md) covers building the image yourself, running it on a Mac, the control
-channel, the cache volume's rules, video and audio decoders, warm launches, memory and measurements.
+channel, the cache volume's rules, video and audio decoders, warm launches, memory, measurements, and
+[running Maestro in Docker](linux-docker.md#maestro-in-docker) (the image ships `scripts/maestro.py` and
+`python3-grpcio`; a derived image only needs `adb` and Maestro `2.2.0` under `/root/.maestro` or via `--client`).

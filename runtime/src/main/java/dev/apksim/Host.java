@@ -70,7 +70,7 @@ public class Host {
   private static long gridHz() {
     return Features.maxFps();
   }
-  private static final long MAX_CATCH_UP_MS = 50;
+  static final long MAX_CATCH_UP_MS = 50;
   private static final long VSYNC_SLACK_NANOS = 300_000L;
   /**
    * Each animation frame starts just after the display's own vsync (CADisplayLink), as Choreographer does on a device,
@@ -187,6 +187,7 @@ public class Host {
     AdbServer.frameworkReady();
     ThreadQos.ui();
     DisplayPixels.setQualifiers(System.getProperty("apksim.qualifiers"), Device.current().widthPx(), Device.current().heightPx());
+    Device.configured = true;
     DeviceControls.applyLaunchOptions();
     // By default Robolectric's vsync fires at once and advances the clock itself, which suits tests but
     // spins forever inside the looper on any endless animation. Paused mode fires only when the clock
@@ -203,6 +204,10 @@ public class Host {
     // MediaCodec decoders (VideoToolbox / AudioToolbox) install lazily on first MediaCodec / MediaCodecList use.
     w = app.getResources().getDisplayMetrics().widthPixels;
     h = app.getResources().getDisplayMetrics().heightPixels;
+    // The window opened before Android applied its display metrics. Fractional densities can
+    // round differently by a pixel. Match the frame buffer before the first raster is presented.
+    Device display = Device.current();
+    if (w != display.widthPx() || h != display.heightPx()) SimWindow.resize(w, h, false);
     hw = new HwRenderer(app, w, h);
     controls = new DeviceControls(app, stack, w, h, this::resizeDisplay);
     // A folding device starts in its natural orientation, as a `device` switch to it leaves the display: Robolectric
@@ -474,6 +479,9 @@ public class Host {
           last += (availableMs - MAX_CATCH_UP_MS) * 1_000_000;
           stepMs = Math.min(stepMs, MAX_CATCH_UP_MS);
         }
+        // A worker can start a timer midway through idleFor or a draw. Its deadline must include
+        // time since the last clock advance. Rebase after dropped time and fast transitions.
+        FrameTimerClock.anchor(nowMs + (boosting ? stepMs : 0), last);
         if (stepMs > 0) {
           if (!boosting) last += stepMs * 1_000_000;
           looper.idleFor(Duration.ofMillis(stepMs));
@@ -548,7 +556,7 @@ public class Host {
             Standby.spawnNextSoon();
             NativeMemory.start();
             String shot = System.getProperty("apksim.screenshot");
-            if (shot != null) saveFrame(shot, false);
+            if (shot != null) saveFrame(shot, false, false);
             if (Boolean.getBoolean("apksim.exitAfterFirstFrame")) {
               Timing.done();
               exit(0, "--exit-after-first-frame");
@@ -1278,6 +1286,7 @@ public class Host {
       parked.set(false);
       return true;
     }
+    FrameTimerClock.idle(sleepMs);
     long pollStart = System.nanoTime();
     try {
       ((org.robolectric.shadows.ShadowPausedLooper) shadowOf(Looper.getMainLooper())).poll(sleepMs);
@@ -1549,21 +1558,38 @@ public class Host {
     // Only those hidden here are shown again: a dialog the app hid (Dialog.hide) stays hidden.
     for (View r : rootViews()) {
       if (r == decor || TestActivities.activityOf(r) != a) continue;
-      if (!visible && r.getVisibility() == View.VISIBLE) {
-        r.setVisibility(View.INVISIBLE);
-        touchable(r, false);
-        HIDDEN_WITH_ACTIVITY.add(r);
-      } else if (visible && HIDDEN_WITH_ACTIVITY.remove(r) && r.getVisibility() == View.INVISIBLE) {
-        r.setVisibility(View.VISIBLE);
-        touchable(r, true);
+      // A secondary window can have its own looper. Queue both hide and restore there, in order,
+      // and ignore delayed work if the view has since detached or acquired a different root.
+      // Before the first traversal View.getHandler() can still be null despite an assigned parent.
+      if (!(r.getParent() instanceof ViewRootImpl root)) continue;
+      android.os.Handler owner = org.robolectric.util.ReflectionHelpers.getField(root, "mHandler");
+      if (owner != null && owner.getLooper() != Looper.myLooper()) {
+        owner.post(() -> {
+          if (r.getParent() == root) setChildWindowVisible(r, visible);
+        });
+      } else {
+        setChildWindowVisible(r, visible);
       }
     }
   }
 
+  private static void setChildWindowVisible(View r, boolean visible) {
+    if (!visible && r.getVisibility() == View.VISIBLE) {
+      r.setVisibility(View.INVISIBLE);
+      touchable(r, false);
+      HIDDEN_WITH_ACTIVITY.add(r);
+    } else if (visible && HIDDEN_WITH_ACTIVITY.remove(r) && r.getVisibility() == View.INVISIBLE) {
+      r.setVisibility(View.VISIBLE);
+      touchable(r, true);
+    }
+  }
+
   /** Dialog and popup windows hidden with their stopped activity, to show again with it. */
-  private static final java.util.Set<View> HIDDEN_WITH_ACTIVITY = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+  private static final java.util.Set<View> HIDDEN_WITH_ACTIVITY =
+      java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
   /** Windows this class made untouchable, so that only its own flag is taken off again. */
-  private static final java.util.Set<View> MADE_UNTOUCHABLE = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+  private static final java.util.Set<View> MADE_UNTOUCHABLE =
+      java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
 
   /**
    * A hidden window takes no touches. Host's dispatch skips invisible windows itself; Robolectric's UiAutomation
@@ -1961,11 +1987,30 @@ public class Host {
       android.content.Context ctx = v.getContext();
       while (ctx instanceof android.content.ContextWrapper w && ctx != activity) ctx = w.getBaseContext();
       if (ctx != activity) continue;
-      try {
-        wmg.removeView(v, true);
-      } catch (IllegalArgumentException e) {
-        // already gone (its parent's removal took it)
-      }
+      removeActivityWindow(wmg, v);
+    }
+  }
+
+  static void removeActivityWindow(WindowManagerGlobal wmg, View view) {
+    // View.getHandler() is null until the first traversal, even for a registered window.
+    if (!(view.getParent() instanceof ViewRootImpl root)) return;
+    android.os.Handler owner = org.robolectric.util.ReflectionHelpers.getField(root, "mHandler");
+    if (!owner.getLooper().isCurrentThread()) {
+      // A secondary root can be behind a traversal barrier with no more vsyncs. A synchronous
+      // MSG_DIE would stay there. Run removal on the owner without blocking the activity thread.
+      android.os.Handler.createAsync(owner.getLooper()).post(() -> {
+        if (view.getParent() == root) removeWindowNow(wmg, view);
+      });
+      return;
+    }
+    removeWindowNow(wmg, view);
+  }
+
+  private static void removeWindowNow(WindowManagerGlobal wmg, View view) {
+    try {
+      wmg.removeView(view, true);
+    } catch (IllegalArgumentException e) {
+      // already gone (its parent's removal took it)
     }
   }
 
@@ -2027,12 +2072,7 @@ public class Host {
 
   /** Apps with predictive back never see the key: ViewRootImpl hands it to their top callback. */
   private boolean dispatchPredictiveBack() {
-    List<View> roots = rootViews();
-    if (roots.isEmpty()) return false;
-    ViewRootImpl root = roots.get(roots.size() - 1).getViewRootImpl();
-    if (root == null) return false;
-    Object dispatcher = root.getOnBackInvokedDispatcher();
-    OnBackInvokedCallback top = ReflectionHelpers.callInstanceMethod(dispatcher, "getTopCallback");
+    OnBackInvokedCallback top = topBackCallback();
     if (top == null) return false;
     top.onBackInvoked();
     return true;
@@ -2203,14 +2243,8 @@ public class Host {
 
   /** Whether the top window that takes Back is the activity's own (a dialog over it takes Back first). */
   private boolean isActivityWindowOnTop(Activity act) {
-    List<View> roots = rootViews();
-    for (int i = roots.size() - 1; i >= 0; i--) {
-      View r = roots.get(i);
-      if (r.getVisibility() != View.VISIBLE) continue;
-      if (r.getLayoutParams() instanceof WindowManager.LayoutParams lp && (lp.flags & WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0) continue;
-      return r == act.getWindow().getDecorView();
-    }
-    return true;
+    View target = keyTarget(rootViews());
+    return target == null || target == act.getWindow().getDecorView();
   }
 
   /** androidx's BackEventCompat(touchX, touchY, progress, swipeEdge), from the app's class loader. */
@@ -2226,9 +2260,10 @@ public class Host {
 
   /** The callback Back goes to now: the top window's dispatcher's top callback. */
   private OnBackInvokedCallback topBackCallback() {
-    List<View> roots = rootViews();
-    if (roots.isEmpty()) return null;
-    ViewRootImpl root = roots.get(roots.size() - 1).getViewRootImpl();
+    // A toast can have a back dispatcher even though it cannot receive keys.
+    View target = keyTarget(rootViews());
+    if (target == null) return null;
+    ViewRootImpl root = target.getViewRootImpl();
     if (root == null) return null;
     return ReflectionHelpers.callInstanceMethod(root.getOnBackInvokedDispatcher(), "getTopCallback");
   }
@@ -2953,13 +2988,23 @@ public class Host {
     return b.toString();
   }
 
-  private void saveFrame(String path, boolean display) throws Exception {
+  private void saveFrame(String path, boolean display, boolean raw) throws Exception {
+    boolean round = !raw && !display && Device.current().watch()
+        && app.getResources().getConfiguration().isScreenRound();
     flushRaster();
     Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
     try {
       hw.withLatestFrame(pixels -> {
         pixels.rewind();
-        bitmap.copyPixelsFromBuffer(pixels);
+        if (round) {
+          // The renderer owns the frame. Mask only the copy going to this PNG.
+          byte[] copy = new byte[w * h * 4];
+          pixels.get(copy);
+          FrameStream.roundMask(copy, w, h);
+          bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(copy));
+        } else {
+          bitmap.copyPixelsFromBuffer(pixels);
+        }
         pixels.rewind();
       });
       if (display && SimWindow.displayAvailable()) {
@@ -3251,15 +3296,18 @@ public class Host {
         return "pasted " + n + " characters";
       }
       case "shot" -> {
-        // shot FILE: the app's pixels; --display: as the display shows them (bars, keyboard); --skin: in the skin's frame.
-        boolean display = a.length > 2 && a[1].equals("--display");
-        boolean skinned = a.length > 2 && a[1].equals("--skin");
+        // Plain shots follow the watch display. --raw keeps the entire app framebuffer.
+        boolean raw = a.length > 1 && a[1].equals("--raw");
+        boolean display = a.length > 1 && a[1].equals("--display");
+        boolean skinned = a.length > 1 && a[1].equals("--skin");
+        boolean option = raw || display || skinned;
+        if (a.length != (option ? 3 : 2)) return "usage: shot [--raw|--display|--skin] FILE";
         if (skinned) {
           Skinning.Layout l = Skinning.layout(w, h, SkinShape.rotation);
           if (l == null) return "error: no skin (skin NAME, or --skin at launch)";
           saveSkinned(a[2], l);
         } else {
-          saveFrame(display ? a[2] : a[1], display);
+          saveFrame(option ? a[2] : a[1], display, raw);
         }
       }
       case "restart" -> {

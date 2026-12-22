@@ -43,6 +43,7 @@ class UiModeActivity : ComponentActivity() {
       MaterialTheme {
         Surface(Modifier.fillMaxSize()) {
           Column(Modifier.padding(24.dp)) {
+            Text("density at attach: ${ComposeApp.densityAtAttach}")
             Text("ui at app start: ${ComposeApp.uiAtCreate}")
             Text("ui now: $now")
             Text("display now: $display")

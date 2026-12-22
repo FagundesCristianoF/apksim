@@ -303,7 +303,7 @@ argument, bionic-only fortify calls, h_errno and ATrace (`ioctl`, `bionicExtras`
 names with a nested class in the signature (`overloaded`), bionic's structs (guard bytes after each), flags, signal and
 resource numbers, multibyte and variadic functions and dlopen's failures (`libcfixture.c`, `LoaderFixture.checkLibc`), the processors' files and the kernel's others,
 `process_vm_readv` and `nftw` (`processorfixture.c`),
-imports nothing implements (`missingfixture.c`, a library of its own), JNI `IsAssignableFrom`'s argument order (`assignable`), and `onloadfixture.c`'s pair (a library loaded
+imports nothing implements and GL in Java's context (`missingfixture.c`, `glesfixture.c`, a library of their own), JNI `IsAssignableFrom`'s argument order (`assignable`), and `onloadfixture.c`'s pair (a library loaded
 first as another's DT_NEEDED, then by the app: its JNI_OnLoad must run; `nativeLibraryDir` and `mapLibraryName` as
 Android's). It is
 built for API 29, so it also has Android's own RELR tags (`DT_ANDROID_RELR`, which the NDK writes for API 28-29
@@ -571,8 +571,12 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   answers null until told), since apps read its version at startup for diagnostics and one that did not catch the
   NameNotFoundException stopped there. Google's provider rather than the AOSP images' `com.android.webview`: the
   comparison AVDs are Google APIs images and the stand-in browser is Chrome; `com.android.webview` is not there, as on
-  those images. Only the package: the provider's code is apksim's (browser.md "WebView"), and in a test run a page does not load, with
-  `onReceivedError` (`WebViewProviderTest`, which holds on an emulator too).
+  those images. `WebViewUpdateService` registers the same package with `webviewupdate` for preloaders calling
+  `WebViewFactory.getWebViewContextAndSetProvider`. The library name is metadata for the framework package check,
+  which also compares the signer: the service names it as `WebView.getCurrentWebViewPackage()` does.
+  The package is fixed and no Chromium library is loaded: the provider's code is apksim's (browser.md "WebView"), and in
+  a test run a page does not load, with `onReceivedError`. `WebViewProviderTest` checks the public package queries and
+  that error on both runtimes and exercises the hidden preload method only on apksim.
 - Room's "Cannot access database on the main thread" check counts the test body as the instrumentation thread it is
   on a device: the translator sends `RoomDatabase`'s `Looper.getThread()` (Room 2.6+) or `ArchTaskExecutor.isMainThread()`
   (older) to `TestActivities.roomMainThread`/`roomIsMainThread`, which answer "not main" only for the test's own code
@@ -646,7 +650,8 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   calls a public method of a private class, the JVM's refuses), any other is checked with the 2-argument
   check. For a generic authType such as `TLS` the default JDK trust manager reports an unknown type.
   Retry through that same validator with the leaf key's exchange name, including RSA key encipherment
-  for a key restricted to it (#920). The result is the chain from the leaf to the trust anchor, as Conscrypt returns it (pinning code hashes
+  for a key restricted to it (#920). The same retry follows "KeyUsage does not allow ...": Chromium names `RSA` for every
+  server, which the JDK's refuses for a signing-only certificate and Conscrypt does not. The result is the chain from the leaf to the trust anchor, as Conscrypt returns it (pinning code hashes
   it), built with the JDK's PKIX builder over the accepted issuers (`ShadowSimX509TrustManagerExtensions`,
   `TrustManagerExtensionsTest`). Not done: no network security config (the host changes nothing, every host has the
   same trust configuration), no OCSP or certificate transparency checks, no user CAs (`isUserAddedCertificate` is

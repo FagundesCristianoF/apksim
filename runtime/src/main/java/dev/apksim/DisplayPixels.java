@@ -36,12 +36,12 @@ public final class DisplayPixels {
   }
 
   /**
-   * The size of the screen a named device's Application starts with (SimRunner.forLaunch gives Robolectric its
-   * qualifiers), or null for a launch whose screen comes after it. {@code c} and {@code m}, which Robolectric makes the
+   * The size of the screen a running launch's Application starts with (SimRunner.forLaunch gives Robolectric its
+   * qualifiers), or null for a test run and a standby's warm-up, whose screen comes after it. {@code c} and {@code m}, which Robolectric makes the
    * first Resources from, get it here, so attachBaseContext measures what the activities will.
    */
   public static int[] launching(Configuration c, DisplayMetrics m) {
-    if (DeviceProfile.current() == null) return null;
+    if (TestActivities.testRun() || System.getProperty("apksim.qualifiers") == null) return null;
     Device d = Device.peek();
     exact(c, m, d.widthPx(), d.heightPx());
     return new int[] {d.widthPx(), d.heightPx()};

@@ -1850,14 +1850,14 @@ android.media.JetPlayer	native_setMuteFlag	(IZZ)Z	unshadowed	internal
 android.media.JetPlayer	native_setMuteFlags	(IZ)Z	unshadowed	internal
 android.media.JetPlayer	native_setup	(Ljava/lang/Object;II)Z	unshadowed	internal
 android.media.JetPlayer	native_triggerClip	(I)Z	unshadowed	internal
-android.media.MediaCodec	createInputSurface	()Landroid/view/Surface;	unshadowed	public
+android.media.MediaCodec	createInputSurface	()Landroid/view/Surface;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	public
 android.media.MediaCodec	getBuffer	(ZI)Ljava/nio/ByteBuffer;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	getBuffers	(Z)[Ljava/nio/ByteBuffer;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	getCanonicalName	()Ljava/lang/String;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	public
 android.media.MediaCodec	getFormatNative	(Z)Ljava/util/Map;	unshadowed	internal
-android.media.MediaCodec	getImage	(ZI)Landroid/media/Image;	unshadowed	internal
-android.media.MediaCodec	getOutputFormatNative	(I)Ljava/util/Map;	unshadowed	internal
-android.media.MediaCodec	getOwnCodecInfo	()Landroid/media/MediaCodecInfo;	unshadowed	internal
+android.media.MediaCodec	getImage	(ZI)Landroid/media/Image;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
+android.media.MediaCodec	getOutputFormatNative	(I)Ljava/util/Map;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
+android.media.MediaCodec	getOwnCodecInfo	()Landroid/media/MediaCodecInfo;	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_closeMediaImage	(J)V	unshadowed	internal
 android.media.MediaCodec	native_configure	([Ljava/lang/String;[Ljava/lang/Object;Landroid/view/Surface;Landroid/media/MediaCrypto;Landroid/os/IHwBinder;I)V	unshadowed	internal
 android.media.MediaCodec	native_createPersistentInputSurface	()Landroid/media/MediaCodec$PersistentSurface;	unshadowed	internal
@@ -1884,20 +1884,20 @@ android.media.MediaCodec	native_queueSecureInputBuffer	(IILandroid/media/MediaCo
 android.media.MediaCodec	native_queueSecureInputBuffers	(I[Ljava/lang/Object;[Ljava/lang/Object;)V	unshadowed	internal
 android.media.MediaCodec	native_release	()V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_releasePersistentInputSurface	(Landroid/view/Surface;)V	unshadowed	internal
-android.media.MediaCodec	native_reset	()V	unshadowed	internal
+android.media.MediaCodec	native_reset	()V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_setAudioPresentation	(II)V	unshadowed	internal
 android.media.MediaCodec	native_setCallback	(Landroid/media/MediaCodec$Callback;)V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_setInputSurface	(Landroid/view/Surface;)V	unshadowed	internal
 android.media.MediaCodec	native_setSurface	(Landroid/view/Surface;)V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_setup	(Ljava/lang/String;ZZII)V	unshadowed	internal
 android.media.MediaCodec	native_start	()V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
-android.media.MediaCodec	native_stop	()V	unshadowed	internal
+android.media.MediaCodec	native_stop	()V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	native_subscribeToVendorParameters	(Ljava/util/List;)V	unshadowed	internal
 android.media.MediaCodec	native_unsubscribeFromVendorParameters	(Ljava/util/List;)V	unshadowed	internal
 android.media.MediaCodec	releaseOutputBuffer	(IZZJ)V	unshadowed	internal
-android.media.MediaCodec	setParameters	([Ljava/lang/String;[Ljava/lang/Object;)V	unshadowed	internal
+android.media.MediaCodec	setParameters	([Ljava/lang/String;[Ljava/lang/Object;)V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	internal
 android.media.MediaCodec	setVideoScalingMode	(I)V	unshadowed	public
-android.media.MediaCodec	signalEndOfInputStream	()V	unshadowed	public
+android.media.MediaCodec	signalEndOfInputStream	()V	shadowed-by dev.apksim.video.ShadowSimMediaCodec	public
 android.media.MediaCodec$LinearBlock	native_checkCompatible	([Ljava/lang/String;)Z	unshadowed	internal
 android.media.MediaCodec$LinearBlock	native_map	()Ljava/nio/ByteBuffer;	unshadowed	internal
 android.media.MediaCodec$LinearBlock	native_obtain	(I[Ljava/lang/String;)V	unshadowed	internal
@@ -3849,9 +3849,9 @@ android.os.SELinux	setFSCreateContext	(Ljava/lang/String;)Z	unshadowed	public
 android.os.SELinux	setFileContext	(Ljava/lang/String;Ljava/lang/String;)Z	unshadowed	public
 android.os.ServiceManager	waitForServiceNative	(Ljava/lang/String;)Landroid/os/IBinder;	unshadowed	internal
 android.os.ServiceManagerProxy	getNativeServiceManager	()Landroid/os/IBinder;	unshadowed	internal
-android.os.SharedMemory	nCreate	(Ljava/lang/String;I)Ljava/io/FileDescriptor;	shadowed-by org.robolectric.shadows.ShadowSharedMemory	internal
-android.os.SharedMemory	nGetSize	(Ljava/io/FileDescriptor;)I	shadowed-by org.robolectric.shadows.ShadowSharedMemory	internal
-android.os.SharedMemory	nSetProt	(Ljava/io/FileDescriptor;I)I	unshadowed	internal
+android.os.SharedMemory	nCreate	(Ljava/lang/String;I)Ljava/io/FileDescriptor;	shadowed-by dev.apksim.ShadowSimSharedMemory	internal
+android.os.SharedMemory	nGetSize	(Ljava/io/FileDescriptor;)I	shadowed-by dev.apksim.ShadowSimSharedMemory	internal
+android.os.SharedMemory	nSetProt	(Ljava/io/FileDescriptor;I)I	shadowed-by dev.apksim.ShadowSimSharedMemory	internal
 android.os.SystemClock	currentThreadTimeMicro	()J	shadowed-by dev.apksim.RealTimeClock$ShadowRealTimeSystemClock	public
 android.os.SystemClock	currentThreadTimeMillis	()J	shadowed-by dev.apksim.RealTimeClock$ShadowRealTimeSystemClock	public
 android.os.SystemClock	currentTimeMicro	()J	shadowed-by dev.apksim.RealTimeClock$ShadowRealTimeSystemClock	public
@@ -4102,11 +4102,11 @@ android.util.PathParser	nInterpolatePathData	(JJJF)Z	native-runtime	internal
 android.util.PathParser	nParseStringForPath	(JLjava/lang/String;I)V	native-runtime	internal
 android.util.PathParser	nSetPathData	(JJ)V	native-runtime	internal
 android.util.StatsLog	writeImpl	([BII)V	unshadowed	internal
-android.util.jar.StrictJarFile	nativeClose	(J)V	unshadowed	internal
-android.util.jar.StrictJarFile	nativeFindEntry	(JLjava/lang/String;)Ljava/util/zip/ZipEntry;	unshadowed	internal
-android.util.jar.StrictJarFile	nativeNextEntry	(J)Ljava/util/zip/ZipEntry;	unshadowed	internal
-android.util.jar.StrictJarFile	nativeOpenJarFile	(Ljava/lang/String;I)J	unshadowed	internal
-android.util.jar.StrictJarFile	nativeStartIteration	(JLjava/lang/String;)J	unshadowed	internal
+android.util.jar.StrictJarFile	nativeClose	(J)V	shadowed-by dev.apksim.ApkSignatures$ShadowSimStrictJarFile	internal
+android.util.jar.StrictJarFile	nativeFindEntry	(JLjava/lang/String;)Ljava/util/zip/ZipEntry;	shadowed-by dev.apksim.ApkSignatures$ShadowSimStrictJarFile	internal
+android.util.jar.StrictJarFile	nativeNextEntry	(J)Ljava/util/zip/ZipEntry;	shadowed-by dev.apksim.ApkSignatures$ShadowSimStrictJarFile	internal
+android.util.jar.StrictJarFile	nativeOpenJarFile	(Ljava/lang/String;I)J	shadowed-by dev.apksim.ApkSignatures$ShadowSimStrictJarFile	internal
+android.util.jar.StrictJarFile	nativeStartIteration	(JLjava/lang/String;)J	shadowed-by dev.apksim.ApkSignatures$ShadowSimStrictJarFile	internal
 android.view.CompositionSamplingListener	nativeCreate	(Landroid/view/CompositionSamplingListener;)J	unshadowed	internal
 android.view.CompositionSamplingListener	nativeDestroy	(J)V	unshadowed	internal
 android.view.CompositionSamplingListener	nativeRegister	(JJIIII)V	unshadowed	internal
@@ -5985,7 +5985,7 @@ libcore.io.Linux	bind	(Ljava/io/FileDescriptor;Ljava/net/SocketAddress;)V	unshad
 libcore.io.Linux	capget	(Landroid/system/StructCapUserHeader;)[Landroid/system/StructCapUserData;	unshadowed	public
 libcore.io.Linux	capset	(Landroid/system/StructCapUserHeader;[Landroid/system/StructCapUserData;)V	unshadowed	public
 libcore.io.Linux	chmod	(Ljava/lang/String;I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
-libcore.io.Linux	chown	(Ljava/lang/String;II)V	unshadowed	public
+libcore.io.Linux	chown	(Ljava/lang/String;II)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	close	(Ljava/io/FileDescriptor;)V	unshadowed	public
 libcore.io.Linux	connect	(Ljava/io/FileDescriptor;Ljava/net/InetAddress;I)V	unshadowed	public
 libcore.io.Linux	connect	(Ljava/io/FileDescriptor;Ljava/net/SocketAddress;)V	unshadowed	public
@@ -5995,8 +5995,8 @@ libcore.io.Linux	dup2	(Ljava/io/FileDescriptor;I)Ljava/io/FileDescriptor;	unshad
 libcore.io.Linux	environ	()[Ljava/lang/String;	unshadowed	public
 libcore.io.Linux	execv	(Ljava/lang/String;[Ljava/lang/String;)V	unshadowed	public
 libcore.io.Linux	execve	(Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V	unshadowed	public
-libcore.io.Linux	fchmod	(Ljava/io/FileDescriptor;I)V	unshadowed	public
-libcore.io.Linux	fchown	(Ljava/io/FileDescriptor;II)V	unshadowed	public
+libcore.io.Linux	fchmod	(Ljava/io/FileDescriptor;I)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
+libcore.io.Linux	fchown	(Ljava/io/FileDescriptor;II)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	fcntlInt	(Ljava/io/FileDescriptor;II)I	unshadowed	public
 libcore.io.Linux	fcntlVoid	(Ljava/io/FileDescriptor;I)I	unshadowed	public
 libcore.io.Linux	fdatasync	(Ljava/io/FileDescriptor;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
@@ -6020,7 +6020,7 @@ libcore.io.Linux	getsockoptInt	(Ljava/io/FileDescriptor;II)I	unshadowed	public
 libcore.io.Linux	getsockoptLinger	(Ljava/io/FileDescriptor;II)Landroid/system/StructLinger;	unshadowed	public
 libcore.io.Linux	getsockoptTimeval	(Ljava/io/FileDescriptor;II)Landroid/system/StructTimeval;	unshadowed	public
 libcore.io.Linux	getsockoptUcred	(Ljava/io/FileDescriptor;II)Landroid/system/StructUcred;	unshadowed	public
-libcore.io.Linux	getxattr	(Ljava/lang/String;Ljava/lang/String;)[B	unshadowed	public
+libcore.io.Linux	getxattr	(Ljava/lang/String;Ljava/lang/String;)[B	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	if_indextoname	(I)Ljava/lang/String;	unshadowed	public
 libcore.io.Linux	if_nametoindex	(Ljava/lang/String;)I	unshadowed	public
 libcore.io.Linux	inet_pton	(ILjava/lang/String;)Ljava/net/InetAddress;	unshadowed	public
@@ -6031,10 +6031,10 @@ libcore.io.Linux	ioctlMTU	(Ljava/io/FileDescriptor;Ljava/lang/String;)I	unshadow
 libcore.io.Linux	ioctlRet	(Ljava/io/FileDescriptor;I)I	unshadowed	public
 libcore.io.Linux	isatty	(Ljava/io/FileDescriptor;)Z	unshadowed	public
 libcore.io.Linux	kill	(II)V	unshadowed	public
-libcore.io.Linux	lchown	(Ljava/lang/String;II)V	unshadowed	public
+libcore.io.Linux	lchown	(Ljava/lang/String;II)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	link	(Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
 libcore.io.Linux	listen	(Ljava/io/FileDescriptor;I)V	unshadowed	public
-libcore.io.Linux	listxattr	(Ljava/lang/String;)[Ljava/lang/String;	unshadowed	public
+libcore.io.Linux	listxattr	(Ljava/lang/String;)[Ljava/lang/String;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	lseek	(Ljava/io/FileDescriptor;JI)J	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	lstat	(Ljava/lang/String;)Landroid/system/StructStat;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	madvise	(JJI)V	unshadowed	public
@@ -6063,7 +6063,7 @@ libcore.io.Linux	preadBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIJ)I	uns
 libcore.io.Linux	pwriteBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIJ)I	unshadowed	internal
 libcore.io.Linux	readBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;II)I	unshadowed	internal
 libcore.io.Linux	readNoThrow	(Ljava/io/FileDescriptor;[BII)I	unshadowed	public
-libcore.io.Linux	readlink	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
+libcore.io.Linux	readlink	(Ljava/lang/String;)Ljava/lang/String;	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	readv	(Ljava/io/FileDescriptor;[Ljava/lang/Object;[I[I)I	unshadowed	public
 libcore.io.Linux	realpath	(Ljava/lang/String;)Ljava/lang/String;	unshadowed	public
 libcore.io.Linux	recvfromBytes	(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/InetSocketAddress;)I	unshadowed	internal
@@ -6071,7 +6071,7 @@ libcore.io.Linux	recvfromNoThrow	(Ljava/io/FileDescriptor;[BIIILjava/net/InetSoc
 libcore.io.Linux	recvmsg	(Ljava/io/FileDescriptor;Landroid/system/StructMsghdr;I)I	unshadowed	public
 libcore.io.Linux	recvmsgNoThrow	(Ljava/io/FileDescriptor;Landroid/system/StructMsghdr;I)I	unshadowed	public
 libcore.io.Linux	remove	(Ljava/lang/String;)V	unshadowed	public
-libcore.io.Linux	removexattr	(Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
+libcore.io.Linux	removexattr	(Ljava/lang/String;Ljava/lang/String;)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	rename	(Ljava/lang/String;Ljava/lang/String;)V	unshadowed	public
 libcore.io.Linux	sendfile	(Ljava/io/FileDescriptor;Ljava/io/FileDescriptor;Landroid/system/Int64Ref;J)J	unshadowed	public
 libcore.io.Linux	sendmsg	(Ljava/io/FileDescriptor;Landroid/system/StructMsghdr;I)I	unshadowed	public
@@ -6093,7 +6093,7 @@ libcore.io.Linux	setsockoptIpMreqn	(Ljava/io/FileDescriptor;III)V	unshadowed	pub
 libcore.io.Linux	setsockoptLinger	(Ljava/io/FileDescriptor;IILandroid/system/StructLinger;)V	unshadowed	public
 libcore.io.Linux	setsockoptTimeval	(Ljava/io/FileDescriptor;IILandroid/system/StructTimeval;)V	unshadowed	public
 libcore.io.Linux	setuid	(I)V	unshadowed	public
-libcore.io.Linux	setxattr	(Ljava/lang/String;Ljava/lang/String;[BI)V	unshadowed	public
+libcore.io.Linux	setxattr	(Ljava/lang/String;Ljava/lang/String;[BI)V	shadowed-by dev.apksim.LocalSockets$ShadowSimLinux	public
 libcore.io.Linux	shutdown	(Ljava/io/FileDescriptor;I)V	unshadowed	public
 libcore.io.Linux	socket	(III)Ljava/io/FileDescriptor;	unshadowed	public
 libcore.io.Linux	socketpair	(IIILjava/io/FileDescriptor;Ljava/io/FileDescriptor;)V	unshadowed	public

@@ -78,8 +78,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   files; docs/coverage.md "Changed lines"),
   `native-census.py` (CI quick check: every NDK symbol has a status in `scripts/native-census.tsv`, the shims' tables and the
   generated `native/native_census.h` agree with it, and no variadic or `va_list` function is taken from macOS; `--update`,
-  `--compare`; native.md "The native census"), `gen-ndk-returns.py` (makes that file and `native/ndk_returns.h` from an NDK), `native-stubs-check.py` (in
-  `native-loader-check.sh`, so in `mac-native`; or by hand after `build-native.sh`: what the stubs of missing imports return, and which of the host's names are bound; native.md "missing_stub"),
+  `--compare`; native.md "The native census"), `gen-ndk-returns.py` (makes `scripts/ndk-variadics.tsv`, `native/ndk_returns.h` and `native/gles_abi.h` from an NDK), `native-stubs-check.py` (in
+  `native-loader-check.sh`, so in `mac-native`; or by hand after `build-native.sh`: what the stubs of missing imports return, how a `gl*` one calls a real GLES, and which of the host's names are bound; native.md "missing_stub"),
   `baseline-profile.py` (Baseline Profiles in ART's text form: `check` against an APK's DEX files with a DEX reader of its own, `merge`, `compare`; ships
   with the release and the image) / `baseline-profile-check.py APP [--image I]` (`--record-profile` on the test app: rules against the DEX files, where the start
   ends, the same screens with and without recording, a restart and a System.exit, files that cannot be written, bad options, and the SDK's `profgen` when it is installed; `ci-smoke.sh`'s replay leg),
@@ -98,7 +98,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   Start flags to launcher arguments, FATAL lines, Wipe Data, uninstall's pid check; see "adb device"), `check-exit-statuses.sh` (`--timeout` 124, the ANR watchdog 11 and what must not trip it, docs/exit-statuses.md; the
   docker part is in `ci-smoke.sh`'s exit section),
   `browser-check.sh` (manual, needs `apksim browser install`: an instance's own browser, its sign-ins, cookies and proxy; browser.md "Checks"), `webview-check.sh` (manual, the same: WebViews, on `testapks/webview-fixture`),
-  `second-touch-check.sh` (manual: SDK 35 and build-tools 36, headless pointer order and ignored contacts), `check-translator.sh` (translates and runs `testapks/translator-fixture`, see "Instrumentation tests"),
+  `second-touch-check.sh` (manual: SDK 35 and build-tools 36, headless pointer order and ignored contacts),
+  `check-translator.sh` (runs `FrameTimerClockCheck.java` for busy and idle projections, then
+  translates and runs `testapks/translator-fixture`, the `monitors-*` ones again with line numbers, see "Instrumentation tests"),
+  `worker-timer-check.sh` (manual, Android SDK 35 and build-tools 36: starts an APK headless and checks
+  worker deadlines during a normal Host turn),
   `class-cache-key-check.py` (CI quick check: the translator and the classes the class cache's key covers use nothing
   outside it that could change a translation: another apksim class unless its `ALLOWED` table says why it cannot, a
   system property `ClassCache.open` adds no suffix for, a class or resource loaded by name; and, through
@@ -129,6 +133,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `gpu-check.py PORT` (GPU rejection reasons and interval reset on a settled test app, ci-smoke app leg,
   or `--metal APP.apk` on a Mac for two isolated launches recording and reusing the Shader tab's pipeline, and a `fast-drag` over it that must stay on the GPU),
   `agent-controls-check.py PORT` (two clients, lease takeover, cursor toggle, independent event reads in ci-smoke's app leg),
+  `control-echo-check.py` (CI quick check, no instance: `drive.py` and `ctl.py` against a fake control socket with a made-up string; the instance must get each command whole, and the clients print its length, not the text; control-commands.md),
   `external-binders-check.sh [APK] [APKSIM_ROOT]` (runs `selftest external-binders` and `dev.apksim.ExternalBindersIsolationTest` in one JVM under `SimRunner`: lazy allocation, synthetic package merge, multi-service & rebind tokens, and instrumentation teardown isolation; in `ci-smoke.sh` app leg),
   `fused-location-pilot-check.sh [APK] [TEST_APK]` (manual source-checkout check for `--experimental-gms-location` #1011; not in `ci-smoke.sh` since the Docker image does not stage `work/experimental/`: out-of-JAR check, disabled baseline, fine/coarse-only/date-line/revoked/cleared/fresh-launch fixes, and `FusedLocationInstrumentTest` under `--instrument`),
   `google-sign-in-check.py [--keep DIR]` (by hand, about 20 s: `--google-sign-in` with Google's own client libraries in `testapks/google-signin-fixture` against its local provider `idp/TestIdp.java`; five instances at once: two accounts that stay apart, cancel, denial, another audience, bad tokens, refresh after a restart, known accounts only, auto-select before and after sign-out, `--fresh` with and without the option, a checkpoint without the accounts, a Maps build, a launch without the option, file modes, and no token in any log; the leg through the instance's browser is skipped without its engine),
@@ -169,6 +174,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `check-app-environment.sh` (CI quick check: which of the shell's variables an app's process gets, for each way the
   launcher starts one, on a stand-in install with made-up variables; and the launcher's list against every `getenv` in
   the runtime and `native/`),
+  `check-gnu-tools.sh` (CI quick check, issue 1113: GNU's tools ahead of macOS's in PATH, as with Homebrew coreutils'
+  `gnubin`. Fails on a BSD-only call through PATH in any script, workflow or runtime class (`stat -f`, `cp -c`, `date -r`,
+  `base64 -D`, `mktemp -t NAME`, `sed -i ''`...: name the system's tool, `/usr/bin/stat`, or use a form both take; by
+  pattern, so not a command put together from variables), and runs the launcher's `apk_cds_info` with GNU-style
+  stand-ins and with a `stat` that answers something else or a line too many. A pattern needs a line in the script's own
+  list of BSD-only calls, or the check fails. `--shims DIR` writes the stand-ins, with which release.yml's
+  package job trains the installed release and looks for a per-APK cache with a numeric name),
   `check-state-folders.sh` (CI quick check: where an installed release keeps its state, the one-time move out of `~/.apksim` that leaves droidsim's files, `APKSIM_HOME` and a checkout, on stand-in installs in a HOME of its own, a space in the Mac's path included; `--e2e APK` on a Mac also launches the APK from an installed release made of this checkout, cold and with a standby, and crashes it for the hook),
   `check-no-network.sh` (Mac only, a quick check and a step of the Mac jobs, about 5 s: what an app under `--no-network` reaches, with `no-network-probe.c` started in the JVM's place from a stand-in install, and `OwnNameCheck` in a real JVM once `work/apksim.jar` is built; network.md "What `--no-network` holds"),
   `check-device-catalog.py [--apk APK [DEVICE...]]` (a quick check: the catalogue's files, `apksim devices` with a made-up list of model
@@ -176,6 +188,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `import-device-catalog.py [--from DIR] [--check]` (writes the catalogue's files from two pinned commits and `device-figures.tsv`, by hand; device-catalogue.md),
   `device-figures.py fetch DIR | make DIR | check [N]` (by hand, needs the network: `device-figures.tsv`, the battery, refresh rate and panel size of catalogue
   devices with the file and commit of each; device-catalogue.md "Battery and panel"),
+  `watch-round-check.py` (the device sensor loop in `ci-smoke.sh` compares default and raw watch screenshots pixel by pixel and checks identical phone PNGs),
   `skin-check.py` (`apksim skin` against a frame drawn with a known hole), `share-check.py` and `share-swarm.java` (a
   shared serve session's view-only link and many viewers at once, see "apksim serve"), `rec-check.py` (the flight recorder against the test app and the network fixture: every channel, a checkpoint read
   back, the saved bundle, a crash bundle), `replay-check.py` (ci-smoke replay leg, the test app with the
@@ -314,7 +327,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   must have a shadow that extends the replacement (`checkReplacements`, robolectric-overrides.md "Replaced shadows"); that half has no table),
   and when a framework method that runs here calls a method of `java.io.FileDescriptor` only ART has (`checkDescriptorCalls`,
   issue 1053; no table either),
-  `make-media.sh` (test clips), `docker-build.sh` and `ci-smoke.sh` (Linux image, CI; the image's build stage itself checks `libvtdecoder.so` on a clip per codec, media.md, and `libh264enc.so` with `native/linux/h264enc_bench.c --selftest`: keyframes only when asked, every frame decoding at once, the PSNR floor, the conversion against its reference, opening at 20000 and 100000 kbps, only JNI exports and no OpenH264 or FFmpeg linked; serve-and-beam.md "Linux encoder";
+  `make-media.sh` (test clips), `make-signing-fixtures.sh` (the signed APKs of `VerifiedSigningInfoTest`, by apksigner; it prints the certificate digests the test needs), `docker-build.sh` and `ci-smoke.sh` (Linux image, CI; the image's build stage itself checks `libvtdecoder.so` on a clip per codec, media.md, and `libh264enc.so` with `native/linux/h264enc_bench.c --selftest`: keyframes only when asked, every frame decoding at once, the PSNR floor, the conversion against its reference, opening at 20000 and 100000 kbps, only JNI exports and no OpenH264 or FFmpeg linked; serve-and-beam.md "Linux encoder";
   `libvp9enc.so` with `vp9enc_check.c`; `libaudioenc.so` with `native/linux/opusenc_check.c`: a tone per channel decoded
   back with libopus within 0.5% of its pitch, 1 dB of its level and 30 dB SINAD, each packet's TOC, the rate on noise,
   `OPUSENC_MIN_SNR=99` failing, only JNI exports and no libopus linked; serve-and-beam.md "Opus"), `network-check.sh` and
@@ -614,9 +627,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `mac-native` by head SHA and attempt (`MAC_STARTUP_GATE_<sha>_<run>_<attempt>` or
   `MAC_NATIVE_<sha>_<run>_<attempt>`, docs/startup-gate.md). This takes precedence over the usual runner.
   `mac-native` (by default on `macos-15`; after `build`, for its APKs; on pull requests only when `native/`,
-  the Java of the loader, `/proc` or file descriptors (`loader_re` in ci.yml lists the classes), the fixture libraries or their tests
+  the Java of the loader, `/proc` or file descriptors (`loader_re` in ci.yml lists the classes), the fixture libraries or their tests, or MediaCodec's encoders
   change, always on `main`; not required): `setup.sh --no-train`
-  with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh`. Its first runs here found
+  with no SDK in sight, as release.yml's `package` job builds, then `native-loader-check.sh` and `MediaCodecsTest` (media.md "Encoders"). Its first runs here found
   the timerfd race native.md describes.
 
   `.github/workflows/manager.yml` (on `macos-15`, only when `manager/` changes, not required): `swift test` and the build
@@ -666,3 +679,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   cache, `throughput.py` in one container beside `instrument.py`) and `mac` (`macos-15`, built and cached as `mac-native`,
   then trained) measure the test app's suite. The table is each job's summary, the JSON, logs and JUnit XML its artifact.
   Not run yet: GitHub starts a dispatched workflow only once the file is on `main` (checked with actionlint).
+
+## Wear activity checks
+
+`scripts/wear-check.sh APK OUT [IMAGE]` drives a round watch without plugins, checks the visible
+rows after rotary input and compares the PNG before ambient with the restored frame.
+The CI `build` job builds the fixture once (sharing Gradle's cache) and uploads it as `wearapp`; both the `linux` and `linux-arm64` `app` legs download it and require it with `SMOKE_WEAR=required`. It also runs
+the modern activity when the runtime includes AmbientManager.

@@ -42,6 +42,7 @@ open class ComposeApp : Application() {
     vibrateBeforeAttach = own.requestedPermissions?.indexOf(Manifest.permission.VIBRATE)?.let { own.requestedPermissionsFlags?.getOrNull(it) }
     super.attachBaseContext(base)
     DeviceProbe.setBeforeAsking()  // first: a read of its switch would be the first question
+    densityAtAttach = base.resources.displayMetrics.densityDpi
     brightnessAtAttach = try { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) } catch (e: Settings.SettingNotFoundException) { null }
     statAtAttach = readProc("stat")
     abisAtAttach = Build.SUPPORTED_ABIS.toList()
@@ -201,8 +202,20 @@ open class ComposeApp : Application() {
     val cmdlineAtClassInit: String? = readProc("cmdline")
     /** Build.SUPPORTED_ABIS in attachBaseContext, where a native library loader picks its ABI (DeviceAbiTest). */
     @Volatile var abisAtAttach: List<String>? = null
+
+    /** Whether a temporary file opened there has its name in /proc/self/fd (`apksim://slot`), or why not. */
+    val openFileAtClassInit: String = try {
+      val file = java.io.File(System.getProperty("java.io.tmpdir"), "open-at-class-init")
+      val mode = android.os.ParcelFileDescriptor.MODE_READ_WRITE or android.os.ParcelFileDescriptor.MODE_CREATE
+      android.os.ParcelFileDescriptor.open(file, mode).use {
+        val said = android.system.Os.readlink("/proc/self/fd/${it.fd}")
+        file.delete()
+        if (said.endsWith("/open-at-class-init")) "named" else said
+      }
+    } catch (e: Exception) { "$e" }
     /** /proc/self/stat in attachBaseContext, as a startup metrics library opens it (ProcFilesTest); null if it could not. */
     @Volatile var statAtAttach: String? = null
+    @Volatile var densityAtAttach: Int = 0
     /** [describeUi] in onCreate. */
     @Volatile var uiAtCreate: String? = null
 

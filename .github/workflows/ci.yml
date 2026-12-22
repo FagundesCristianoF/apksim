@@ -43,7 +43,7 @@ jobs:
   # - arm64: on pull requests, what can differ on arm64 Linux (natives, the image, the Gradle build, the Linux build
   #   action, the smoke script, the native fixtures); on main, every code change runs arm64.
   # - loader: on pull requests, what the Mac's ELF loader and bionic shim are made of and tested with (native/, the
-  #   Java beside them, the fixture libraries and their tests); on main, every code change runs `mac-native`.
+  #   Java beside them, the fixture libraries and their tests), and MediaCodec's encoders; on main, every code change runs `mac-native`.
   # A job skipped this way counts as passed for the required checks (a path filter on the workflow would leave them
   # pending for ever). If the diff step itself fails, its outputs are empty and everything runs.
   # The privacy check runs here too, so it reports in seconds rather than after the build.
@@ -75,7 +75,7 @@ jobs:
           docs='(\.md|\.txt)$|^docs/|^\.claude/|^website/|^scripts/docs-site\.py$|^\.github/workflows/docs\.yml$|^(LICENSE|NOTICE)(\.md|\.txt)?$'
           linux_only='^(manager/|testapks/|docker/|native/linux/|packaging/|\.github/actions/|\.github/workflows/(release|corpus|manager|retry-hosted-runner|throughput)\.yml$|scripts/hooks/|scripts/jdi/)|^scripts/[^/]+\.(py|java|json)$|^scripts/(ci-smoke|docker-build|check-[a-z0-9-]+|[a-z0-9-]+-check)\.sh$'
           arm='^(native/|docker/|build\.gradle\.kts$|settings\.gradle|gradle/|\.github/actions/linux-build/|testapks/[a-z0-9-]+-fixture/|scripts/(ci-smoke|docker-build)\.sh$)'
-          loader_re='^(apksim$|native/[^/]+$|scripts/((build-native|prepare-runtime|setup|native-loader-check|native-overflow-check)\.sh|(instrument|canvas-check|ctl|native-census|native-stubs-check|so-imports)\.py)$|runtime/src/main/java/dev/apksim/(AppLoader|Descriptors|DexLoading|ElfLoader|FastNativeLoader|JniNames|LocalSockets|Native[A-Za-z]*|ReplacedClasses|ShadowSimProcess|SystemLoader|DevicePaths|Crashes|SimWindow|Restarts|Main)\.java$|testapks/(loader|bitmap|fd)-fixture/|testapks/composeapp/plugin/src/main/jniLibs/|testapks/composeapp/app/src/main/(jniLibs/|assets/loader-fixture/|kotlin/.*/(Loader|OnLoad|Page|Bitmap|Fd)Fixtures?\.kt$)|testapks/composeapp/app/src/androidTest/kotlin/.*/(Native[A-Za-z]*|DexLoading|DescriptorOwnership|ProcFiles)Test\.kt$|\.github/workflows/ci\.yml$)'
+          loader_re='^(apksim$|native/[^/]+$|scripts/((build-native|prepare-runtime|setup|native-loader-check|native-overflow-check)\.sh|(instrument|canvas-check|ctl|native-census|native-stubs-check|so-imports)\.py)$|runtime/src/main/java/dev/apksim/(AppLoader|Descriptors|DexLoading|ElfLoader|FastNativeLoader|FileAttributes|JniNames|LocalSockets|Native[A-Za-z]*|ReplacedClasses|ShadowSimProcess|SystemLoader|DevicePaths|Crashes|SimWindow|Restarts|Main)\.java$|runtime/src/main/java/dev/apksim/video/(SimAudio|SimEncoder|H264Encoder|ShadowSimMediaCodec)\.java$|testapks/(loader|bitmap|fd)-fixture/|testapks/composeapp/plugin/src/main/jniLibs/|testapks/composeapp/app/src/main/(jniLibs/|assets/loader-fixture/|kotlin/.*/(Loader|OnLoad|Page|Bitmap|Fd)Fixtures?\.kt$)|testapks/composeapp/app/src/androidTest/kotlin/.*/(Native[A-Za-z]*|DexLoading|DescriptorOwnership|FrameworkNatives|ProcFiles|MediaCodecs)Test\.kt$|\.github/workflows/ci\.yml$)'
           if [ -n "$files" ]; then
             printf '%s\n' "$files" | grep -qvE "$docs" || code=false
             mac=$(printf '%s\n' "$files" | grep -vE "$docs" | grep -vE "$linux_only" || true)
@@ -140,6 +140,16 @@ jobs:
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
         run: ./gradlew -q -Papksim.targetSdk=28 :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Build the standalone Wear Compose fixture
+        working-directory: testapks/wearapp
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+        run: ../composeapp/gradlew -q assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wearapp
+          path: testapks/wearapp/build/outputs/apk
+          retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
           name: testapp
@@ -225,12 +235,18 @@ jobs:
       - name: Load the image
         shell: bash  # -o pipefail: a failed save or a truncated download must fail here
         run: zstd -dc "$RUNNER_TEMP/image.tar.zst" | docker load && rm "$RUNNER_TEMP/image.tar.zst"
+      - uses: actions/download-artifact@v4
+        if: matrix.leg == 'app'
+        with:
+          name: wearapp
+          path: testapks/wearapp/build/outputs/apk
       - name: Smoke test (${{ matrix.leg }})
         if: matrix.leg == 'app' || matrix.leg == 'serve' || matrix.leg == 'device-replay' || matrix.leg == 'crawl'
         env:
           SMOKE_PARTS: ${{ fromJSON('{"app":"app","serve":"serve","device-replay":"device replay","crawl":"crawl"}')[matrix.leg] }}
           SMOKE_MINIFIED: required  # the app leg's ui-inspect-check --minified: the build job's :app:assembleMinified
           GAPS_CHECK: strict  # the app leg: a framework native nobody answers, neither in the baseline nor a known open gap
+          SMOKE_WEAR: required
           SMOKE_WEBRTC: required  # the app leg's webrtc-check.py: linux-build's :webrtc:assembleDebug
         run: |
           # The runner's Android SDK has adb, for the adb device check (adb-check.py).
@@ -556,6 +572,7 @@ jobs:
             smoke/snapshots/*/actual/**
             smoke/snapshots/*/golden/**
             smoke/snapshots/*/diff/**
+            smoke/wear*/**
             tests/junit.xml
             tests/junit-network.xml
             tests/junit-realtime.xml
@@ -747,6 +764,11 @@ jobs:
         with:
           name: image-arm64
           path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v4
+        if: matrix.leg == 'app'
+        with:
+          name: wearapp
+          path: testapks/wearapp/build/outputs/apk
       - name: Load the image
         shell: bash
         run: |
@@ -756,6 +778,7 @@ jobs:
         env:
           SMOKE_PARTS: ${{ fromJSON('{"app":"app","serve-tests":"serve","device-replay":"device replay","crawl":"crawl"}')[matrix.leg] }}
           GAPS_CHECK: strict  # as the x86_64 app leg
+          SMOKE_WEAR: required
           SMOKE_WEBRTC: required
         run: scripts/ci-smoke.sh apksim:ci testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk smoke
       - name: Test run (androidTest suite, GLES on Mesa, 2 shards)
@@ -779,6 +802,7 @@ jobs:
             smoke/network/*.log
             smoke/snapshots/*/report.html
             smoke/snapshots/*/results.json
+            smoke/wear*/**
             tests/junit.xml
 
   linux-smoke-arm64:
@@ -840,6 +864,15 @@ jobs:
         run: python3 scripts/canvas-check.py testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
       - name: Native loader check
         run: scripts/native-loader-check.sh
+      # AudioToolbox's and VideoToolbox's halves of what the image's suite checks of libavcodec's and OpenH264's.
+      - name: MediaCodec's encoders and Opus on the Mac's libraries
+        if: ${{ !cancelled() }}
+        env:
+          APKSIM_STANDBY: '0'
+        run: |
+          O=testapks/composeapp/app/build/outputs/apk
+          python3 scripts/instrument.py $O/debug/app-debug.apk $O/androidTest/debug/app-debug-androidTest.apk \
+            --xml work/native-check/codecs.xml -e class dev.apksim.composeapp.MediaCodecsTest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -946,8 +979,8 @@ jobs:
           [ "$rc" = 0 ]
           # Snapshot untouched copies of the newly trained homes before Startup gate populates class caches and slots,
           # so Footprint gate measures fresh homes when both gates share the same anchor release.
-          cp -Rc "$RUNNER_TEMP/state-anchor" "$RUNNER_TEMP/state-mem-anchor"
-          cp -Rc "$RUNNER_TEMP/state-head" "$RUNNER_TEMP/state-mem-head"
+          /bin/cp -Rc "$RUNNER_TEMP/state-anchor" "$RUNNER_TEMP/state-mem-anchor"
+          /bin/cp -Rc "$RUNNER_TEMP/state-head" "$RUNNER_TEMP/state-mem-head"
       - name: Startup gate
         run: |
           python3 scripts/startup-gate.py --self-test

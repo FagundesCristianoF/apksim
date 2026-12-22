@@ -20,7 +20,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   have a `libfoo.so` beside the app's; what one needs (`DT_NEEDED`, `dlopen` by name, imports) is its loader's first
   and then the app's, and nothing of a plugin's answers for the app (`elf_find_visible`, `needed_by`). Its classes'
   natives are bound in that loader, and `FindClass` in its `JNI_OnLoad` asks that loader (`s_find_class`, both JNI
-  tables). A file one living loader has open is refused to another with ART's words, "Shared library … already opened by
+  tables). This includes the default app loader in space 0. While JNI_OnLoad runs, the bridge looks up classes
+  without initializing them. Eager initialization can block on a worker that is itself waiting for the same
+  library (merged React Native libraries). NativeLoaderTest checks that FindClass leaves OnLoadProbe uninitialized.
+  A file one living loader has open is refused to another with ART's words, "Shared library … already opened by
   ClassLoader …". A library inside an archive (`plugin.apk!/lib/ABI/libfoo.so`) must be stored, as on a device, and is
   copied with its neighbours to the process's scratch folder. Nothing is unloaded. Checked by `DexLoadingTest` on
   `pluginfixture.c`.
@@ -83,11 +86,14 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   return address, `jt_return`. Checking only for an address in the ELF arena missed these calls: clang had already
   restored HotSpot's return address, and HotSpot read the stack as a jobject instead of the argument register
   (issue 814, SIGBUS in VtableBlob). The 16,384 entry stubs are shared by target and stack layout across repeated
-  registrations. As before, signatures with more than 48 stack arguments bypass adaptation. All three JNI forms of `CallObjectMethod` for
-  `ClassLoader.loadClass(String)` use `ElfLoader.loadFromNative`, which is `JniNames.load`: slash-separated names and
-  array descriptors for any loader, without initializing the class (translator-and-caches.md "Class names with
-  slashes"). `jnibridge_linux.c` does the same with those three slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
-  any Java `VideoEncoder`, and aborts without it); the A form takes its name from the first jvalue.
+  registrations. As before, signatures with more than 48 stack arguments bypass adaptation. All three JNI forms of `CallObjectMethod` and of
+  `CallNonvirtualObjectMethod` (issue 1097) for `ClassLoader.loadClass(String)` and `loadClass(String, boolean)` go
+  through `jninames.h` to `JniNames`: slash-separated names and array descriptors for any loader, without initializing
+  the class (translator-and-caches.md "Class names with slashes"). A call that is not virtual runs ClassLoader's own
+  method and skips the loader's override, as in JNI. Any other name keeps HotSpot's call, but for the virtual
+  `loadClass(String)`, which is always `JniNames.load`'s. `jnibridge_linux.c` includes the same file and puts it in
+  those six slots of HotSpot's JNI table (libwebrtc asks for `[I` before it calls
+  any Java `VideoEncoder`, and aborts without it); the A forms take the arguments from the jvalues, the second only for the overload that has one.
   An ARM64 split APK failed before its first frame when this path sent a slashed class name to HotSpot.
   `NativeLoaderTest.tailCallFromNativeToClassLoader` (the arm64
   fixture ends in `br x4`) and `nativeEntryRebuildsStackArguments` cover both entry paths.
@@ -296,12 +302,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   return an error number, 0.0 in d0 for all, else -1 with errno ENOSYS; a variable (`SL_IID_*`, `AMEDIAFORMAT_KEY_*`)
   reads as NULL. The kinds are `native/ndk_returns.h`, a sorted table `scripts/gen-ndk-returns.py` makes from the NDK's
   headers and stub libraries (rerun it for a new NDK; names whose failure is the default are not in it, and an
-  undeclared `gl*`/`egl*` name is 0). Stubs also zero what callers read unasked: one value of `glGetIntegerv` and its kin, the
+  undeclared `gl*`/`egl*` name is 0, and `UNDECLARED_POINTERS` there has the names no header declares that return a pointer, `__memrchr_chk` say). Stubs also zero what callers read unasked: one value of `glGetIntegerv` and its kin, the
   names of `glGen*`, `eglInitialize`'s version, `eglChooseConfig`'s count (`outs`). `eglGetError` is EGL_NOT_INITIALIZED
-  once after a failed EGL stub, then EGL_SUCCESS, so a loop until EGL_SUCCESS ends. One slot per name, 512 for the process; names past them
+  once after a failed EGL stub, then EGL_SUCCESS, so a loop until EGL_SUCCESS ends. A `gl*` stub calls the real function instead on a
+  thread where Java has made a context of a real GLES current (rendering.md "GLES"). One slot per name, 1024 for the process; names past them
   share a stub per kind that still logs, without the name or the zeroing. Before, every stub returned -1 (a pointer an
   app read through: issue 897, `glGetStringi` then `strlen`; a `while (glGetError())` without end), each importing
-  library took a slot of its own, and past 512 the import was NULL. Checks: `scripts/native-stubs-check.py` (the
+  library took a slot of its own, and past the last (512 then) the import was NULL. Checks: `scripts/native-stubs-check.py` (the
   library loaded in Python; first in `native-loader-check.sh`), `missingfixture.c` / `NativeLoaderTest.missingImportsFailAsTheFunctionDoes`.
 - `dlopen` (`bionic_common.c`) fails for a library that is not there: NULL, with bionic's message in `dlerror`. In
   order: a loaded library of that base name; the APK's own; a handle for the NDK's public libraries (`is_system_lib`; by
@@ -310,7 +317,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`elf_system_lib`: Vulkan, AAudio by default, OpenSL ES, OpenMAX AL, NNAPI, media, camera2, AMidi, binder, ICU, sync,
   nativewindow) are NULL to dlopen, with a line on stderr, since an app that probes for one has another path, and still
   load as a DT_NEEDED, with stubs (the APK's own copy first). Before, every name gave a handle. EGL and GLES keep
-  theirs (`glGetString` and `eglGetCurrentContext` work). `libcfixture.c` `dlopen`,
+  theirs (`dlsym` finds `glGetString` and `eglGetCurrentContext`, and the other `gl*` functions once Java has a real context: rendering.md "GLES"). `libcfixture.c` `dlopen`,
   `unimplemented`.
 - On macOS, `APKSIM_AAUDIO=1` exposes `libaaudio.so` and reports SDK 37 to native property queries so Oboe can
   open a shared output callback stream. `native/aaudio.c` adapts mono/stereo PCM16 or float blocks to the default
@@ -360,6 +367,32 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - Not done: `getauxval(AT_HWCAP)` is still 0, so a library that asks it (cpuinfo on arm64) sees no optional CPU
     features. A host function bound as it is (`strtol`) does not reach a copy of errno's address the caller took before the
     call (clang keeps `__errno()`'s answer): `errno = 0; strtol(...); errno == ERANGE` in one function reads 0 on the Mac.
+    These do reach it (`REPORTED` in `bionic_net.c`, `socketErrno` in `libcfixture.c`): `socket`, `socketpair`, `close`,
+    `bind`, `connect`, `accept`, `accept4`, `getsockname`, `getpeername`, `send`, `sendto`, `sendmsg`, `recv`, `recvfrom`,
+    `recvmsg`, `setsockopt`, `getsockopt`, `poll`, the interface `ioctl`s, `read` and `write`. BoringSSL clears errno before
+    every operation, so Cronet took EINPROGRESS for connected and EAGAIN for end of stream. Not done: the host's `listen`,
+    `shutdown`, `readv`, `writev` and `select`, and `inet_pton`, `inet_ntop`, `getifaddrs` and `getaddrinfo`, which set
+    errno for some failures.
+- Small imports the Expo report of issue 1058 named (`bionic_net.c`, `bionic_common.c`, `bionic_sys.c`), each a stub before:
+  - `recvmmsg` and `sendmmsg` (QUIC: react-native-quick-crypto; Mac only), as the kernel's over the shim's `recvmsg` and
+    `sendmsg`, so addresses, flags, timestamps and `network offline` are theirs, message by message. The answer is how many were done; an error
+    is -1 only when it was the first message's. `MSG_WAITFORONE` waits for one; the time limit is looked at after each datagram and
+    what is left of it written back (a call waiting for the next datagram waits on, there too); an error the socket held comes
+    first; `sendmmsg` takes 1024 at most and stops after a stream took part of a message. Both set errno where a caller in a
+    loop keeps a pointer to it. The emulated netlink socket answers both. Also raw (243, 269). Not done: an error after the first datagram is lost (Linux gives it to the next
+    call), and ancillary data is dropped on sending, as `sendmsg` does.
+  - `__libc_current_sigrtmin` and `sigrtmax` (`SIGRTMIN`: Sentry's NDK library): 42 and 64, both hosts. Bionic keeps 32 to 41
+    (the NDK 29's libc.a, API 36; 41 is the first in NDK 27's); glibc's own answers 34. Such a signal is like any other here: a handler is remembered and never
+    run, sending one that has a handler does nothing (0), and without one is EINVAL on the Mac, where a device ends the
+    process. So a library that asks another thread for its stack by signal waits until it gives up.
+  - The twelve `xattr` calls (Mac; raw 5 to 16 too): macOS's have more arguments and other flags, so they were refused. What
+    an app may on a device: `user.` names on files and folders; `trusted.`, `security.` and names without a namespace fail as the
+    kernel answers an app. Kept on the host's file by the same name, so Java's (`FileAttributes`, robolectric-overrides.md) and these agree;
+    the host's own attributes are not listed, and apksim's (`user.apksim.*`, MediaStore's mark on a pushed file) are not there for the app;
+    on Linux, where the kernel's calls answer, native code still sees that mark. Not done: names above macOS's 127 bytes (ENAMETOOLONG; Linux takes 255), f2fs's
+    limit of about 4 KB for a file's attributes, SELinux's own `security.selinux` (a device lists it).
+  - `hostfixture.c` `messages` and `attributes`, `libcfixture.c` `signals` / `NativeLoaderTest.recvmmsgAndSendmmsgTakeSeveralDatagrams`,
+    `extendedAttributesAreLinuxs`, `apksimsMarkOnAPushedFileIsNotTheApps`, `signalNumbersAreLinuxs`. Not compared with a device or an emulator.
 - `alooper.c` (Mac and Linux): the NDK's `ALooper_*` (prepare, forThread, acquire, release, addFd, removeFd,
   pollOnce, pollAll, wake), which native SDKs run their event loops on (issue 477: Mapbox's common library ended the
   app at `ALooper_prepare`). Watched fds are polled with poll(2), level-triggered as epoll is, with Android's
@@ -440,7 +473,7 @@ memory, and loading read all of it before too (for `mrs`).
 
 Not done: a WireGuard tunnel was not brought up (`VpnService`). On the Mac: Go's SIGURG preemption (a goroutine that loops without
 calls is not interrupted) and its profiler's timers; child processes (`clone` is ENOSYS) and a raw thread `exit`; futex
-operations other than WAIT and WAKE; inotify, recvmmsg, netlink (Go lists no network interfaces, as on Android 11 and
+operations other than WAIT and WAKE; inotify, netlink (Go lists no network interfaces, as on Android 11 and
 later); a bad pointer is a crash where the kernel says EFAULT. `svc` with another number than 0, or in code made at run time, still ends with
 SIGSYS (host.md "Fatal signals"; `gaps-fixture`). A 4 KB-aligned library of this kind under `--move-shared-data` was not tried.
 Any arm64 library that hashes its own code sees the replaced `mrs` and `svc` sites; hiding them would be working around an app's own check, so they are
@@ -454,7 +487,7 @@ DT_NEEDED name must appear in this ABI's directory or the referring library cann
 also shares the import check with `corpus.py`, and reads the shim's names by following `bionic_lookup` to the
 `*_lookup` functions it asks and the tables they walk (a new table or lookup needs no change there). An APK library's definitions count even if it might load
 later. Missing functions are partial findings because the loader can substitute stubs until called. The
-512 stub slots are process-wide, one per name (later names share stubs), and the scan cannot predict their use. Weak imports may stay null.
+1024 stub slots are process-wide, one per name (later names share stubs), and the scan cannot predict their use. Weak imports may stay null.
 Strong imports need another library, a shim entry or a `host-same` row of scripts/native-census.tsv: what the loader binds,
 whatever machine the scan runs on. Never load the APK's libraries. Desktop GL exports cannot supply Android GL. The
 `glGetString` exception is jnigraphics_lookup's. The scanner checks PT_LOAD alignment and also mirrors

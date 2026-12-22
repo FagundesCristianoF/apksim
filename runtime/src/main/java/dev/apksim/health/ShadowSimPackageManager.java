@@ -232,7 +232,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
 
   /**
    * The archive's own certificates. For the APK of an installed package Robolectric answers with its internal object,
-   * which names none, so the framework's verifier ({@link ApkSignatures}) is asked here; for any other file the
+   * which names none, so the framework's verifier ({@link dev.apksim.ApkSignatures}) is asked here; for any other file the
    * framework's parser asks it.
    */
   @Implementation
@@ -242,10 +242,9 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     if (pi == null || !java.nio.file.Files.isRegularFile(Path.of(archiveFilePath))) return pi;
     if (!wantsLegacy(flags, pi) && !wantsInfo(flags, pi)) return pi;
     SigningDetails details = loadSigningDetails(archiveFilePath);
-    // The verifier cannot read a v1 signature here: those certificates are the file's word.
-    if (details != null && details.getSignatureSchemeVersion() >= SigningInfo.VERSION_SIGNING_BLOCK_V2) {
+    if (details != null) {
       try {
-        details = PackageManager.getVerifiedSigningInfo(archiveFilePath, SigningInfo.VERSION_SIGNING_BLOCK_V2).getSigningDetails();
+        details = PackageManager.getVerifiedSigningInfo(archiveFilePath, SigningInfo.VERSION_JAR).getSigningDetails();
       } catch (android.content.pm.SigningInfoException e) {
         return null;  // as for any file whose content is not what was signed
       }
@@ -254,7 +253,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     return withSignatures(pi, flags, () -> found);
   }
 
-  /** A copy with the signers asked for; PI itself when it has them, as a copy keeps no public keys or scheme version. */
+  /** A copy with the signers asked for; PI itself when it has them. */
   private static PackageInfo withSignatures(PackageInfo pi, int flags, java.util.function.Supplier<SigningDetails> signers) {
     if (!wantsLegacy(flags, pi) && !wantsInfo(flags, pi)) return pi;
     android.os.Parcel parcel = android.os.Parcel.obtain();
@@ -306,10 +305,8 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   private static SigningDetails signers(String packageName, PackageInfo pi) {
     if (isOwn(packageName)) return ownSigningDetails(pi);
     if (pi.signingInfo != null) {
-      SigningDetails details = pi.signingInfo.getSigningDetails();  // UNKNOWN, without signatures, after a Parcel
+      SigningDetails details = pi.signingInfo.getSigningDetails();  // UNKNOWN, without signatures, for new SigningInfo()
       if (details != null && details.getSignatures() != null) return details;
-      Signature[] set = pi.signingInfo.getApkContentsSigners();  // a copy through a Parcel keeps only these
-      if (set != null) return signingDetails(set, SigningInfo.VERSION_SIGNING_BLOCK_V3);
     }
     if (pi.signatures != null) return signingDetails(pi.signatures, SigningInfo.VERSION_SIGNING_BLOCK_V3);
     String apk = pi.applicationInfo == null ? null : pi.applicationInfo.sourceDir;
