@@ -11,6 +11,9 @@
   - `attachBaseContext` reads the slot's settings and /sdcard, `--setting`, `--sdcard-file`, `--data-file` and `--sysfs`.
   - `attachBaseContext` finds the app's ANDROID_ID, its normal permissions granted and no all-files access, in test runs
     too; the package manager answers about the app's own package before its Application is attached, or made.
+  - Upstream's permission checks (upstream 1060) answer before the Application is made, by its grants, and never make it:
+    `RuntimeEnvironment.getApplication()` there recursed until the stack ended, in every test after the first one that used
+    telephony.
   - Test runs and a standby's warm-up take no slot.
 - Touches:
   - Upstream files changed:
@@ -19,6 +22,7 @@
     - `runtime/src/main/java/dev/apksim/SlotDevice.java`: what needs the Application is `applicationMade`
     - `runtime/src/main/java/dev/apksim/TestActivities.java`: calls it before `onCreate`
     - `runtime/src/main/java/dev/apksim/InstallState.java`: what an install leaves is `beforeApplication`; a test's seeds, in two calls
+    - `runtime/src/main/java/dev/apksim/PermissionGuards.java`: `granted`, `targetSdk` and `packageName` before the app
     - `runtime/src/main/java/dev/apksim/MediaStoreProvider.java`: the same for the storage of a test's setup
     - `runtime/src/main/java/dev/apksim/DataSeeds.java`: a comment
     - `runtime/src/main/java/dev/apksim/SysFiles.java`: a comment
@@ -31,7 +35,7 @@
     - `testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/SlotStateActivity.kt`: shows it, in smaller text
     - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/AndroidIdTest.kt`: the id in `attachBaseContext`
     - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/InstallPermissionsTest.kt`: the app's own
-      package before it is attached
+      package before it is attached; telephony with a granting install, in two tests
     - `runtime/src/main/java/dev/apksim/health/ShadowSimPackageManager.java`: knows the app's package without its
       Application
     - `runtime/src/main/java/dev/apksim/SdcardSeeds.java`: a comment
@@ -46,6 +50,9 @@
 
   ```bash
   scripts/slot-check.sh testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk /tmp/slot-check
+  A=testapks/composeapp/app/build/outputs/apk
+  python3 scripts/instrument.py $A/debug/app-debug.apk $A/androidTest/debug/app-debug-androidTest.apk --grant-permissions \
+    -e permissions grant -e class dev.apksim.composeapp.InstallPermissionsTest
   ```
 - On upstream sync: drop this change when upstream passes the proof without it (the test app's part of it stays).
 - Depends on: #13 and #17, for changes in the same places (`ShadowSimPackageManager.java`, `scripts/relocate-libs.java`).

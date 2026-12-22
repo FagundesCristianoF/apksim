@@ -201,8 +201,9 @@ static Module *needed_by(const Module *m, const char *name) {
   return d ? d : loaded_in(0, name);
 }
 
-static int local_group(Module *root, Module **group) {
+static int local_group(Module *root, Module **group, int max) {
   int n = 0;
+  if (!root || max <= 0) return 0;
   group[n++] = root;
   for (int i = 0; i < n; i++) {
     Module *g = group[i];
@@ -213,10 +214,28 @@ static int local_group(Module *root, Module **group) {
       if (!dep) continue;
       int seen = 0;
       for (int j = 0; j < n && !seen; j++) seen = group[j] == dep;
-      if (!seen && n < GROUP_MAX) group[n++] = dep;
+      if (!seen && n < max) group[n++] = dep;
     }
   }
   return n;
+}
+
+int elf_local_group(Module *root, Module **group, int max) {
+  pthread_mutex_lock(&load_lock);
+  int n = local_group(root, group, max > GROUP_MAX ? GROUP_MAX : max);
+  pthread_mutex_unlock(&load_lock);
+  return n;
+}
+
+void *elf_find_in_group(Module *root, const char *name) {
+  if (!root) return NULL;
+  pthread_mutex_lock(&load_lock);
+  Module *group[GROUP_MAX];
+  int n = local_group(root, group, GROUP_MAX);
+  void *p = NULL;
+  for (int i = 0; i < n && !p; i++) p = lookup_in(group[i], name);
+  pthread_mutex_unlock(&load_lock);
+  return p;
 }
 
 // dlsym(RTLD_NEXT, name) from code at `caller` (issue 875): the next definition after the caller's library, never its
@@ -239,12 +258,12 @@ void *elf_find_next(const void *caller, const char *name) {
       if (m->space != self->space) continue;
       void *q = lookup_in(m, name);
       if (!q) continue;
-      int n = local_group(m, group), needs_caller = 0;
+      int n = local_group(m, group, GROUP_MAX), needs_caller = 0;
       for (int j = 1; j < n && !needs_caller; j++) needs_caller = group[j] == self;
       if (!needs_caller) p = q;
     }
     if (!p) {
-      int n = local_group(self, group);
+      int n = local_group(self, group, GROUP_MAX);
       for (int i = 1; i < n && !p; i++) p = lookup_in(group[i], name);
     }
   }
@@ -262,12 +281,8 @@ Module *elf_module_for(const void *addr) {
 
 void *elf_find_visible(Module *from, const char *name) {
   if (from && from->space) {
-    Module *group[GROUP_MAX];
-    int n = local_group(from, group);
-    for (int i = 0; i < n; i++) {
-      void *p = lookup_in(group[i], name);
-      if (p) return p;
-    }
+    void *p = elf_find_in_group(from, name);
+    if (p) return p;
   }
   return elf_find_global(name);
 }
@@ -280,7 +295,10 @@ static void *resolve(Module *self, const Sym *sym, int is_call) {
   if (p) return p;
   p = bionic_lookup(name);
   if (p) return p;
-  if ((sym->info >> 4) == 2 /* weak */) return NULL;
+  int weak = (sym->info >> 4) == 2;
+  // The GLES library's: called through the stub, which loads it at the first call.
+  if (nativegl_binds(name)) return weak ? gles_symbol(name) : missing_stub(name);
+  if (weak) return NULL;
   // Once per name: a symbol is imported by a GLOB_DAT and a JUMP_SLOT relocation alike.
   for (int i = 0; i < self->missing_count; i++) {
     if (!strcmp(self->missing_seen[i], name)) return missing_stub(name);
@@ -1274,11 +1292,16 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
   for (const uint64_t *e = d; e[0] != DT_NULL; e += 2) {
     if (e[0] != DT_NEEDED) continue;
     const char *dep = m->strtab + e[1];
-    // Impeller proceeds with an invalid config after the EGL stubs fail, then crashes in libflutter (#845).
-    // Refuse only the engine that needs native EGL. Merely packaging Flutter or using Java EGL is harmless.
-    if (!strcmp(base_name, "libflutter.so") && !strcmp(dep, "libEGL.so")) {
+    // Without a GLES library the EGL calls are stubs, and Impeller goes on with an invalid config after they fail,
+    // then crashes in libflutter (#845). Refuse only the engine that needs native EGL: merely packaging Flutter or
+    // using Java's EGL is harmless. It always draws with GL, so the library is loaded here to know that it can be.
+    if (!strcmp(base_name, "libflutter.so") && !strcmp(dep, "libEGL.so") && !nativegl_load()) {
       snprintf(err, errlen, APK_ENTRY " needs native EGL (eglGetDisplay, eglInitialize) for Flutter rendering, "
-               "which apksim does not support. --gles on provides Java offscreen rendering only", base_name);
+#if defined(__APPLE__) && defined(__aarch64__)
+               "but %s", base_name, nativegl_problem());
+#else
+               "which apksim does not support here. --gles on provides Java offscreen rendering only", base_name);
+#endif
       // ReLinker catches UnsatisfiedLinkError and can replace it with a misleading missing-library message.
       fprintf(stderr, "[apksim] %s\n", err);
     } else {
@@ -1335,7 +1358,7 @@ static Module *load_in(uint64_t space, const char *path, char *err, size_t errle
                m->refused_count, m->refused_names);
     }
     int gl = 0;
-    for (int i = 0; i < m->missing_count; i++) gl |= !strncmp(m->missing_seen[i], "gl", 2) && m->missing_seen[i][2] >= 'A' && m->missing_seen[i][2] <= 'Z';
+    for (int i = 0; i < m->missing_count; i++) gl |= is_gl(m->missing_seen[i]) && !nativegl_available();
     fprintf(stderr, "[apksim] " APK_ENTRY ": %d import%s no implementation: %s%s%s%s\n", base_name, m->missing_count,
             m->missing_count == 1 ? " has" : "s have", m->missing_names, m->missing_cut ? " (list cut)" : "",
             gl ? " (the gl* ones work in a context made current from Java, with --gles on or in a test run)" : "", refused);

@@ -12,10 +12,14 @@ import java.util.function.Function;
  */
 public interface Hierarchy {
   /**
-   * A class's superclass (null for none), its listed interfaces, and whether it declares the method
-   * {@code name + descriptor} itself.
+   * A class's superclass (null for none), its listed interfaces, and the access flags of the method
+   * {@code name + descriptor} if it declares that itself, else -1.
    */
-  record Shape(String superclass, String[] interfaces, boolean declares) {}
+  record Shape(String superclass, String[] interfaces, int access) {
+    public boolean declares() {
+      return access >= 0;
+    }
+  }
 
   Shape of(String internalName, String methodName, String descriptor);
 
@@ -39,7 +43,7 @@ public interface Hierarchy {
         Definition at = classes.apply(cls);
         if (at == null) return null;
         DexFile dex = at.dex();
-        return new Shape(dex.superclassOf(at.index()), dex.interfacesOf(at.index()), dex.declaresMethod(at.index(), name, desc));
+        return new Shape(dex.superclassOf(at.index()), dex.interfacesOf(at.index()), dex.methodAccess(at.index(), name, desc));
       }
 
       @Override

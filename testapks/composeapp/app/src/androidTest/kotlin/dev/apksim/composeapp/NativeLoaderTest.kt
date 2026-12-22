@@ -38,6 +38,32 @@ class NativeLoaderTest {
     assertEquals(43, OnLoadFixture.parentValue())
   }
 
+  // Exported Java_* functions in direct and transitive DT_NEEDED dependencies are bound when their dependent library is
+  // loaded (matching ART's FindNativeMethod -> bionic dlsym(handle)), with the loaded library taking precedence over its
+  // dependencies and without running a dependency's JNI_OnLoad prematurely.
+  @Test fun javaSymbolsInDtNeededDependenciesAreBound() {
+    DepJavaFixture.loadParentOnly()
+    // Load an unrelated library afterwards exporting depjava_grand_helper (999) so dlsym(parent_handle, ...) can only
+    // return 30 by searching parent's DT_NEEDED local group rather than falling back to newest-first global lookup.
+    DepJavaFixture.loadOther()
+    assertEquals(10, DepJavaFixture.parentValue())
+    assertEquals(20, DepJavaFixture.childValue())
+    assertEquals(30, DepJavaFixture.grandValue())
+    assertEquals(1, DepJavaFixture.shadowedValue())
+    assertEquals(30, DepJavaFixture.dlsymHandleDep())
+    assertEquals(false, DepJavaFixture.childOnLoadRan)
+  }
+
+  // Loading a dependent library afterwards must not re-bind an already-loaded dependency's Java_* export over a
+  // function registered via RegisterNatives in that dependency's JNI_OnLoad.
+  @Test fun rebindingDependencyDoesNotOverwriteRegisterNatives() {
+    DepJavaFixture.loadReg()
+    assertEquals(200, DepJavaFixture.registeredOverride())
+    DepJavaFixture.loadRegUser()
+    assertEquals(200, DepJavaFixture.registeredOverride())
+    assertEquals(201, DepJavaFixture.regUserValue())
+  }
+
   // dlsym(RTLD_NEXT) from an interposer (a library defining __cxa_throw or getpagesize that forwards to the real one):
   // the next definition, never the caller's own (issue 875: apksim's returned it, and the call recursed until the
   // stack overflowed). In a dependency of the caller, in a dependency of that, in a library opened RTLD_GLOBAL after
@@ -328,6 +354,9 @@ class NativeLoaderTest {
 
   @Test fun epollLevelEdgeAndOneShot() = assertEquals("ok", LoaderFixture.check("epoll"))
 
+  // close(-1) and close(AT_FDCWD), which Flutter's file code does, are EBADF and write to no table.
+  @Test fun closeOfANegativeDescriptorWritesNothing() = assertEquals("ok", LoaderFixture.check("closebadfd"))
+
   @Test fun systemPropertiesFindAndReadBack() = assertEquals("ok", LoaderFixture.check("properties"))
 
   // __openat_2, lseek64, malloc_usable_size: bionic names macOS lacks, which Dart's file code calls next.
@@ -410,6 +439,20 @@ class NativeLoaderTest {
     assumeTrue(fallthrough)
     assertEquals("setitimer was bound (errno 0)", MissingFixture.refused())
   }
+
+  // What every app process of a device has: ANDROID_ROOT, /proc/self/exe as a link to app_process (the Dart VM reads
+  // it as it starts), /system/etc/fonts.xml and the fonts under /system/fonts (Skia's Android font manager). Not in
+  // the Linux image, whose /proc/self/exe is the JVM's.
+  @Test fun aDevicesEnvironmentAndSystemFilesAreThere() {
+    assumeTrue(mac || System.getProperties().stringPropertyNames().none { it.startsWith("apksim.") })
+    assertEquals("ok", libc("deviceFiles"))
+  }
+
+  // What a Rust async runtime (tokio) sets up as it is built: epoll, its eventfd waker, the signal socket pair.
+  @Test fun anAsyncRuntimesPollerAndWakersAreBuilt() = assertEquals("ok", libc("asyncRuntime"))
+
+  // Rust's thread parking: the futex system call's FUTEX_WAIT_BITSET (a deadline on CLOCK_MONOTONIC) and its wake.
+  @Test fun futexWaitsUntilADeadlineOrAWake() = assertEquals("ok", libc("futex"))
 
   // The same numbers, structs and types as bionic's where the host's differ: error numbers, long double, rounding
   // modes, regex_t, passwd, pathconf, sendfile, getnameinfo, the __sF streams (hostfixture.c).

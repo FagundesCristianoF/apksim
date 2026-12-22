@@ -3,6 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Settings → Unlock: BiometricPrompt.authenticate (USE_BIOMETRIC is normal, granted at install). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- PermissionGuardsTest: runtime, denied at install; Maestro can restore a grant across a cold restart. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- AudioRecordProbeTest: synthetic microphone capture probe with RECORD_AUDIO granted and denied. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.BODY_SENSORS" />
@@ -515,6 +519,18 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="apksim" android:host="floating" />
+            </intent-filter>
+        </activity>
+        <!-- apksim://nativegl: a SurfaceView and a TextureView drawn by native code alone (EGL on an ANativeWindow, and
+             ANativeWindow_lock), as a Flutter engine draws (scripts/native-gl-check.py, NativeEglTest). It takes size
+             changes itself, as a Flutter activity does: the views are resized and the EGL surface follows its window. -->
+        <activity android:name=".NativeSurfaceActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="nativegl" />
             </intent-filter>
         </activity>
         <!-- apksim://software: a window drawn in software, as every window of an app targeting API 13 or lower is. -->

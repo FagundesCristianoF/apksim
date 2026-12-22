@@ -111,13 +111,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `/files`), before and after. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
   canonical and real paths, the parent and `..`, a SQLite database, delete in external storage), `scripts/slot-check.sh`
   (also with `APKSIM_DEVICE_PATHS=0`).
+- The system's fonts, the same library (`DevicePaths.fonts`): `/system/fonts` and `/system/etc/fonts.xml` are the runtime's `fonts` folder, for reading (EROFS to a change), from the
+  first native library an app loads (`ElfLoader`), so an app without one is as before. Skia's font manager in a Flutter engine reads the list and
+  each file by path, and drew no text without them. Not done: other names under `/system`. `libcfixture.c` `deviceFiles`.
 - `/proc`, the same library (`DevicePaths.processStarts`, "/proc" in `native/devicepaths.c`; issue 1057): the files an app reads about its own process, at
   `/proc/self/...` and `/proc/PID/...`, for the JDK's file calls (RandomAccessFile, FileReader, `File.exists`, `Files`) and native code's.
   A Mac has no /proc, so a startup-metrics library that reads its start from `/proc/self/stat` in Application.onCreate got
   FileNotFoundException, and an app that does not catch it died there; in the Linux image the file was the JVM's (named `java`, the host's uid, a start counted from the host's boot).
   - On a Mac: `stat`, `status`, `comm`, `statm`, `cmdline`, `limits` and `io`, the folders `task` and `fd` (below), `/proc/meminfo` (what `getMemoryInfo` says, as at the process's start) and `/proc/cpuinfo`.
     Each open for reading gets a fresh text (CPU times, threads and memory are the process's now) in an unlinked file of the scratch folder; `stat`, `access`
-    and `opendir` see a folder of empty files (`STATE/tmp/PID/device-proc`), as a device's /proc says 0 bytes.
+    and `opendir` see a folder of empty files (`STATE/tmp/PID/device-proc`), as a device's /proc says 0 bytes. `exe` is a link to `/system/bin/app_process64`, which is not
+    there: the Dart VM reads the link as it starts (without one it copied -1 bytes, and every Flutter app died).
   - `limits` (issue 1095) is Linux's table with the numbers native code's `getrlimit` gives (`bionic_sys.c`), so the six macOS has no such limit for are "unlimited".
     `io` has the bytes macOS counted to and from the disk (`proc_pid_rusage`); it does not count calls or the bytes they moved, so `rchar`, `wchar`, `syscr` and `syscw` are 0.
   - `task` (issue 1095; "Threads" in `devicepaths.c`) has a folder for each thread of the process, the JVM's and apksim's own among them, with `stat`,
@@ -264,6 +268,11 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   resources, whose night mode AppCompat overrides. After `setNightMode` the app's own value stays until the next `appearance`, and no configuration follows from it (as
   before). Providers and Application.onCreate run before the launch's qualifiers and `--appearance` reach the Configuration: there
   both it and `getDeviceConfigurationInfo` read what the launch asks for (`Device.configuration`), while `Resources` still has Robolectric's light phone.
+- `PackageManager.getProperty` and `queryApplicationProperty`/`Activity`/`Provider`/`Receiver`/`Service` (`ManifestProperties`): the app's `<property>`
+  elements (API 31), which Robolectric answers `NameNotFoundException: unsupported` and its `PackageParser` drops. Read from the APK's
+  `AndroidManifest.xml` through its own `AssetManager` when an app first asks, so a launch that never asks pays nothing; typed as
+  `ParsingPackageUtils.parseMetaData` types them. As in the system's `PackageProperty`, a component's and its application's do not
+  answer for each other. Not done: a query sees the app's own package only.
 - `getInstallSourceInfo` (`ShadowSimPackageManager`): as after `adb install`: initiated by `com.android.shell`, no installer, source OTHER; an installer given with
   `setInstallerPackageName` is named. `getInstallerPackageName` is null then, where Robolectric could throw "not installed".
 - `EmptyServices`: RestrictionsManager (an empty Bundle, no admin), the global search's searchables and LauncherApps' installer sessions (none), and

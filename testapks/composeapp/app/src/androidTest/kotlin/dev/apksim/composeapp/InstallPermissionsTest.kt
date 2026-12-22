@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.location.LocationManager
+import android.telecom.TelecomManager
+import android.telephony.TelephonyManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -96,6 +98,22 @@ class InstallPermissionsTest {
     assertTrue(context.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
     context.getSystemService(LocationManager::class.java).getLastKnownLocation(LocationManager.GPS_PROVIDER)  // does not throw
     assertNotNull(context.getSystemService(SensorManager::class.java).getDefaultSensor(Sensor.TYPE_STEP_COUNTER))
+  }
+
+  /**
+   * The same for what reads READ_PHONE_STATE. Twice, because the second test in a process starts with the telephony
+   * classes loaded and the grant made before its Application exists.
+   */
+  @Test
+  fun telephonyAnswersWithAGrantingInstall() = readServiceState()
+
+  @Test
+  fun telephonyAnswersWithAGrantingInstallInTheNextTest() = readServiceState()
+
+  private fun readServiceState() {
+    assumeTrue(InstrumentationRegistry.getArguments().getString("permissions") == "grant")
+    context.getSystemService(TelephonyManager::class.java).serviceState  // does not throw
+    context.getSystemService(TelecomManager::class.java).isInCall
   }
 
   /** A permission request that needs no dialog is answered: what the app has is granted, what its manifest lacks denied. */

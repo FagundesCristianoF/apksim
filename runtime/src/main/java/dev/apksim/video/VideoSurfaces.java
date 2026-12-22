@@ -3,6 +3,8 @@ package dev.apksim.video;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.SurfaceTexture;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.TextureView;
 import android.view.View;
 import java.util.IdentityHashMap;
@@ -30,6 +32,10 @@ public final class VideoSurfaces {
     volatile boolean producer;
     /** The surface's buffer size (setDefaultBufferSize; a SurfaceView's fixed size or its own), packed, or 0. */
     volatile long bufferSize;
+    /** The view is to hear of a picture: one post at a time, however fast they come. */
+    final java.util.concurrent.atomic.AtomicBoolean posted = new java.util.concurrent.atomic.AtomicBoolean();
+    /** Not the view's, which the app can clear (View.getHandler): with the post gone, [posted] would stay set for good. */
+    final Handler main = new Handler(Looper.getMainLooper());
 
     Entry(View view) {
       this.view = view;
@@ -149,7 +155,7 @@ public final class VideoSurfaces {
   }
 
   // One pin for the current picture, one per display list and one for each draw in progress.
-  // Only ShadowSimSurface owns its pool: never recycle pictures supplied by codecs or cameras.
+  // Only ShadowSimSurface, EglWindow and NativeWindows own their pools: never recycle pictures supplied by codecs or cameras.
   private static final class Pins {
     int count;
     boolean retired;
@@ -170,7 +176,8 @@ public final class VideoSurfaces {
     }
   }
 
-  static void retire(Bitmap frame) {
+  /** [frame], of a producer's own pool, is recycled once nobody reads it. */
+  public static void retire(Bitmap frame) {
     synchronized (readers) {
       Pins pins = readers.get(frame);
       if (pins == null) frame.recycle();
@@ -182,6 +189,20 @@ public final class VideoSurfaces {
     synchronized (readers) {
       return readers.containsKey(frame);
     }
+  }
+
+  /**
+   * The place in [pool], from [next] on, of a picture of [width] x [height] that nobody reads, for a producer to fill. One
+   * still read when all are, or of another size, is retired and has a new one in its place.
+   */
+  public static int spare(Bitmap[] pool, int next, int width, int height) {
+    int slot = next;
+    for (int i = 0; i < pool.length && pool[slot] != null && inUse(pool[slot]); i++) slot = (slot + 1) % pool.length;
+    Bitmap old = pool[slot];
+    if (old != null && old.getWidth() == width && old.getHeight() == height && !old.isRecycled() && !inUse(old)) return slot;
+    pool[slot] = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    if (old != null) retire(old);
+    return slot;
   }
 
   static void withPicture(SurfaceTexture surface, Canvas canvas, java.util.function.Consumer<Bitmap> draw) {
@@ -213,7 +234,8 @@ public final class VideoSurfaces {
     }
   }
 
-  static Bitmap picture(SurfaceTexture surface) {
+  /** The picture [surface]'s view shows now, or null. */
+  public static Bitmap picture(SurfaceTexture surface) {
     Entry e = surface == null ? null : ENTRIES.get(surface);
     return e == null ? null : e.picture;
   }
@@ -258,7 +280,10 @@ public final class VideoSurfaces {
     return e == null || e.view.getWidth() <= 0 ? null : new int[] {e.view.getWidth(), e.view.getHeight()};
   }
 
-  /** Shows [picture] (null clears) and, as SurfaceTexture would, tells the view's listener on the main thread. */
+  /**
+   * Shows [picture] (null clears) and, as SurfaceTexture would, tells the view's listener on the main thread: once for the
+   * pictures that came since it last heard, as the view shows only the latest.
+   */
   public static void publish(SurfaceTexture surface, Bitmap picture) {
     Entry e = ENTRIES.get(surface);
     if (e == null) return;
@@ -274,7 +299,9 @@ public final class VideoSurfaces {
       e.picture = picture;
       unpin(old);
     }
-    e.view.post(() -> {
+    if (!e.posted.compareAndSet(false, true)) return;
+    e.main.post(() -> {
+      e.posted.set(false);  // before the view is drawn: a picture that comes meanwhile posts again
       if (ENTRIES.get(surface) != e) return;
       if (e.view instanceof TextureView) {
         TextureView.SurfaceTextureListener l = ReflectionHelpers.getField(e.view, "mListener");

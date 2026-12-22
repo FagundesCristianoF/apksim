@@ -36,7 +36,8 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
   (`spec.json`: 5 screens × 16 combinations; `ci.json`, the CI's). Build with `./gradlew :app:assembleDebug` inside it. Its `uiserver` module is an instrumentation-only APK, a
   tool's on-device server in miniature, for `scripts/adb-check.py` (`./gradlew :uiserver:assembleDebug`). Its `peer` module
   (`dev.apksim.peer`, plain views, no libraries) is a second app for cross-app activities: an exported ANSWER activity that
-  shows the question it was asked and answers or declines, one that is not exported, an exported `PeerService` answering
+  shows the question it was asked and answers or declines (a request with a `token` extra is answered with that token,
+  so a check can tell one delivery from another), one that is not exported, an exported `PeerService` answering
   the AIDL interface `IPeerService` (its `.aidl` files in `peer/src/main/aidl`, which the test app compiles too) and a
   `PrivateService` that is not, an exported `PeerProvider` (notes, a file, `whoami`) and a `SecretProvider` that is not, a manifest `PingReceiver` answering `dev.apksim.peer.PING` with `PONG`, and no `<queries>`, so the test app stays invisible to it (`./gradlew :peer:assembleDebug`; `scripts/crossapp-check.py`, `scripts/multiapp-check.sh`).
   Its `probe` module (`dev.apksim.probe`, no libraries) is the device-difference probe as a running app: it reads the getters of
@@ -45,8 +46,12 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
   Its `plugin` module (`dev.apksim.plugin`, plain Java) is code loaded at run time: `:app`'s `pluginAsset` task puts its
   APK into the test APK's assets as `plugin.apk`, and `DexLoadingTest` hands it to each of Android's DEX class loaders
   as an APK, as bare `.dex` files and as buffers (translator-and-caches.md "Code loaded at run time"). The test APK has
-  a `dev.apksim.plugin.Which` too, so the answer says whose a loader found. Its `plugin-part` module (a Java library
-  `:plugin` depends on) is there for the APK's DEX files: a debug build puts a module's classes and its dependencies'
+  a `dev.apksim.plugin.Which` too, so the answer says whose a loader found. `FailInit` is only in the plugin: its
+  static initializer always fails, and `FailInitAttempts` (plugin and test APK) counts those runs for
+  `DexLoadingTest`'s failed-initialization tests. Those tests print each first and second attempt's cause chain as
+  `failinit.*.init1=` and `failinit.*.init2=`; the ART vs apksim comparison of that chain is still open
+  (docs/conformance.md). Its `plugin-part` module (a Java library `:plugin` depends on) is there for the APK's DEX
+  files: a debug build puts a module's classes and its dependencies'
   in different files, so `Ping` (`:plugin`) and `Pong` (`:plugin-part`, compiled against a stub `Ping` of a source set
   that is in no jar) are two files that call each other. `org.objectweb.asm.Type` in `:plugin` is a plugin's own copy
   of a library the runtime has on its class path. `PluginNative` and the two libraries in `plugin/src/main/jniLibs`
@@ -83,6 +88,8 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 
 ## Test APKs
 - `testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk`: the main regression app.
+- `apksim://nativegl` (`NativeSurfaceActivity`): views native code alone draws, a SurfaceView with a render thread's EGL frames and a TextureView with a software
+  buffer (`eglfixture.c`; native.md "Native EGL"). Run by `scripts/native-gl-check.py`; the label says why where there is no native EGL.
 - Its protocol and media screens, run by `scripts/media-protocols-check.py APK [--serial SERIAL] [--rules]` (by hand; not in CI
   yet: it needs a LAN address and the Mac's decoders): `apksim://grpc` (grpc-okhttp: unary, server and bidi streams, a
   failing status, a deadline, 300 KB; TLS and plain h2), `apksim://websocket` (OkHttp: text, binary, a burst, 200 KB,
@@ -111,7 +118,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   xhdpi value, its native library and its `Feature` class are each only in a split, so the base alone throws before
   its first frame. Built by its `build.sh` (javac, D8, aapt2 `--split`, the NDK's clang; unsigned), the archive
   committed. `scripts/split-fixture-check.sh` (translator-and-caches.md "Split APKs").
-- `testapks/manifest-fixture`: "everything in the manifest" in one small app: `<meta-data>` on the application, a
+- `testapks/manifest-fixture`: "everything in the manifest" in one small app: `<meta-data>` and `<property>` on the application, a
   provider, service, receiver and activity in other processes, a provider with two authorities, an
   `AppComponentFactory` that injects every constructor, an `<activity-alias>`, launchers of different priority. It is
   apart from the test app because that one is the startup cache's training workload. Its `build.sh` also makes a variant
@@ -119,7 +126,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   `expected.txt` has what a device gives, from the platform's documentation: not compared with an emulator yet.
   `scripts/manifest-fixture-check.sh`.
 - `testapks/replaced-class-fixture`: an activity each for GLSurfaceView, VideoView, ActivityGroup and TabActivity, one
-  with its own EGL code on a SurfaceView, one that notes what a SurfaceView's callbacks hear, and a test APK that uses three of them in a test run; both APKs are committed.
+  with its own EGL code on a SurfaceView, one that checks what TextureViews and SurfaceViews show of it, one that notes what a SurfaceView's callbacks hear, and a test APK that uses three of them in a test run and waits for idle while a thread draws into a TextureView; both APKs are committed.
   `scripts/replaced-class-check.sh` (robolectric-overrides.md "Replaced shadows").
 - `testapks/gaps-fixture`: an app that declares what apksim ignores (other processes, an isolated service, a shared user
   id) and does one thing apksim lacks per `gapsfixture://NAME` link or `--feature gapsfixture.NAME`: `web-url`, `web-data`,
@@ -134,6 +141,21 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 - `testapks/google-signin-fixture`: a button per Google sign-in API, over Google's unmodified client libraries (downloaded by
   its Gradle build, nothing of theirs committed), a `maps` build type that adds Google Maps, and `idp/TestIdp.java`, a local OpenID
   provider with made-up people that can also answer wrongly. `scripts/google-sign-in-check.py` builds and drives it.
+- `testapks/flutter-fixture` (`dev.apksim.flutterfixture`): a Flutter app on the Flutter SDK alone (no pub packages; no
+  network but for the route `https`, which asks the address it is given: `flutter-check.py` makes a local server, with
+  the `openssl` command), one route per feature, opened by `flutterfixture://app/ROUTE`, by FlutterActivity's `route` extra or from its
+  first screen: `counter`, `list`, `text`, `animation`, `dialog`, `channels`, `platformview` (AndroidView), `hybridview`
+  (hybrid composition), `texture?kind=surfacetexture|producer`, `semantics`, `images`, `glyphs`, `shader`, `lifecycle`,
+  `files`, `https`, `isolate`, `metrics`, `clipboard`; `.TextureModeActivity` is the same app in a TextureView. A route prints
+  what it sees as `fixture ROUTE KEY=VALUE` (I/flutter; Kotlin's half `fixture-kt ...`), starts with a band in a colour of
+  its own, and says where its widgets are (`fixture spot NAME=X,Y`), so a check can tell "ran" from "drew" without the
+  accessibility tree. `app settled=` is a page transition's real length, `app slowFrame=` a frame whose Dart or raster
+  half took over 100 ms, `app vsyncOverhead=` the age of a frame's vsync on the engine's clock.
+  Not committed (17 MB for an arm64 release, 18 for x86_64, 77 to 92 for a debug build): its `build.sh` builds them into
+  `work/flutter-fixture/` with a pinned Flutter SDK (version, revision and SHA-256 in the script), whose settings and
+  caches stay in `work/flutter-sdk` (`FLUTTER_SDK_ROOT` to share one between worktrees). `make-assets.py` made its
+  pictures and its font of blocks. Its expected values come from Flutter's documentation and source: not compared with
+  an emulator yet. `scripts/flutter-check.py`.
 - `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests").
 
 ## Comparing with the emulator
