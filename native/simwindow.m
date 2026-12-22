@@ -79,6 +79,14 @@ static CGImageRef skinFrame, skinMask;
 static NSView *skinView;
 static CALayer *skinFrameLayer, *skinMaskLayer, *skinHoleLayer, *skinHoleMaskLayer;
 static NSView *simView;
+// --lock-display (nativeOpenLocked): the display keeps the device's size. The window has its shape, and a drag of an edge
+// scales the picture instead of resizing the display. The screen view then sits in a black container, so a window that
+// cannot have the display's shape (full screen, a tile) shows all of it, centred.
+static BOOL lockDisplay;
+static NSView *lockView;
+static float laidOutScale;  // deviceScale when the overlays were laid out: a drag scales them until its end
+static BOOL sizeLater;      // the display changed shape while its window could not: the window follows at the next chance
+static float windowedScale; // deviceScale before full screen
 static int outerW(void) { return skinOn ? skinOuterW : devW; }
 static int outerH(void) { return skinOn ? skinOuterH : devH; }
 // The display's vsync, from a CADisplayLink on the window's view. Host starts each frame just after one, as Android's
@@ -135,6 +143,7 @@ static float openScale;  // device pixels per point at actual size: the display'
 static NSWindow *simWindow;
 static NSWindow *foldWindow;  // the fold animation's overlay while one runs (below)
 static float foldScale;        // while a fold switches displays: the other display's zoom (device px per point; 0: none)
+static float foldWindowed;     // the same for a window that is full screen meanwhile: its zoom once it leaves
 static int launchMode;  // --window, applied once NSApp has finished launching
 static NSRunningApplication *launchedOver;  // the app that was frontmost when this one started
 
@@ -222,6 +231,9 @@ static void applyFloat(void) {
 @interface MenuTarget : NSObject <NSApplicationDelegate>
 @end
 static void setZoom(int how);
+static void fitLocked(BOOL done);
+static void sizeWindow(BOOL actualSize);
+static void layoutAfterZoom(void);
 @implementation MenuTarget
 - (void)fire:(NSMenuItem *)item { post(EV_COMMAND, (float)item.tag, 0, 0); }
 - (void)zoom:(NSMenuItem *)item { setZoom((int)item.tag); }
@@ -657,10 +669,15 @@ static int androidMeta(NSEventModifierFlags f) {
 // the last frame stays pinned top left at its own scale rather than stretching.
 - (void)postResize:(BOOL)done {
   if (selfResizing || skinOn) return;  // a skinned window is not resizable: its size is the frame's
+  if (lockDisplay) {
+    fitLocked(done);
+    return;
+  }
   NSSize s = self.window.contentView.bounds.size;
   post(EV_RESIZE, (float)(s.width * deviceScale), (float)(s.height * deviceScale), done ? 1 : 0);
 }
 - (void)windowWillStartLiveResize:(NSNotification *)n {
+  if (lockDisplay) return;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   frameLayer.contentsScale = deviceScale;
@@ -669,8 +686,25 @@ static int androidMeta(NSEventModifierFlags f) {
   [CATransaction commit];
 }
 - (void)windowDidResize:(NSNotification *)n { [self postResize:!(self.window.inLiveResize || scriptedLive)]; }
-- (void)windowDidEndLiveResize:(NSNotification *)n { [self postResize:YES]; }
-- (void)windowDidExitFullScreen:(NSNotification *)n { applyFloat(); }
+- (void)windowDidEndLiveResize:(NSNotification *)n {
+  [self postResize:YES];
+  [self sizeNow];
+}
+// The display turned or folded during a drag or in full screen: the window takes its shape now.
+- (void)sizeNow {
+  if (!sizeLater) return;
+  sizeLater = NO;
+  sizeWindow(NO);
+  layoutAfterZoom();
+}
+- (void)windowWillEnterFullScreen:(NSNotification *)n { windowedScale = deviceScale; }
+// AppKit would keep a window with an aspect ratio to it in full screen too: the container fills the screen instead.
+- (NSSize)window:(NSWindow *)w willUseFullScreenContentSize:(NSSize)proposed { return proposed; }
+- (void)windowDidExitFullScreen:(NSNotification *)n {
+  applyFloat();
+  if (sizeLater && windowedScale > 0) deviceScale = windowedScale;
+  [self sizeNow];
+}
 @end
 
 // Not the GCD main queue: [NSApp run] never returns, and that queue is serial, so anything queued
@@ -724,6 +758,23 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeCursor(JNIEnv *env, jclas
 static BOOL haveOpenOrigin;
 static NSPoint openOrigin;
 
+// Windows opened beside others (--window-cascade N, counted from 0): each a step right and down of the one before, so
+// every title bar and left edge shows. They begin a fifth of the screen in, where it is wide enough: some keep a Dock or
+// another app's sidebar at the left, which would push the first ones onto one edge. At the bottom or the right they
+// start over.
+static int cascade = -1;
+static NSPoint cascadeOrigin(NSSize frame, NSRect visible) {
+  const CGFloat right = 36, down = 28, margin = 24;
+  const int least = 8;  // a window as wide as the screen still shows its place among these, its right edge past the screen's
+  CGFloat left = MAX(margin, MIN(visible.size.width / 5, visible.size.width - frame.width - (least - 1) * right));
+  int rows = MAX(1, (int)((visible.size.height - margin - frame.height) / down) + 1);
+  int columns = MAX(least, (int)((visible.size.width - left - frame.width) / right) + 1);
+  return NSMakePoint(NSMinX(visible) + left + cascade % columns * right,
+                     NSMaxY(visible) - margin - cascade % rows * down - frame.height);
+}
+
+static void showLocked(NSWindow *win);
+
 static void openWindow(int w, int h, float scale, NSString *title, int xOffset, int mode) {
   [NSApplication sharedApplication];
   launchMode = mode;
@@ -761,7 +812,7 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   window.title = title;
   if (canvasOwner) window.subtitle = canvasOwner;
   window.releasedWhenClosed = NO;
-  window.contentMinSize = NSMakeSize(160, 160);
+  if (!lockDisplay) window.contentMinSize = NSMakeSize(160, 160);
   // A display bigger than the Mac's screen (desktop, TV) opens zoomed out to fit, as Fit Screen would.
   NSRect visible = (window.screen ?: NSScreen.mainScreen).visibleFrame;
   CGFloat titleBar = window.frame.size.height - frame.size.height;
@@ -773,6 +824,7 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
     selfResizing = NO;
     frame.size = NSMakeSize(w / scale, h / scale);
   }
+  if (cascade >= 0 && !haveOpenOrigin) [window setFrameOrigin:cascadeOrigin(window.frame.size, visible)];
   SimView *view = [[SimView alloc] initWithFrame:NSMakeRect(0, 0, w / scale, h / scale)];
   view.wantsLayer = YES;
   frameLayer = [CALayer layer];
@@ -782,13 +834,18 @@ static void openWindow(int w, int h, float scale, NSString *title, int xOffset, 
   frameLayer.opaque = YES;
   frameLayer.geometryFlipped = NO;
   view.layer = frameLayer;
-  window.contentView = view;
-  window.delegate = view;
   simView = view;
+  simWindow = window;
+  laidOutScale = deviceScale;
+  if (lockDisplay) {
+    showLocked(window);
+  } else {
+    window.contentView = view;
+  }
+  window.delegate = view;
   vsyncLink = [view displayLinkWithTarget:view selector:@selector(vsync:)];
   [vsyncLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
   [window makeFirstResponder:view];
-  simWindow = window;
   applyFloat();
   // Shown now in front mode, as before; the others wait for applicationDidFinishLaunching (above).
   if (mode == WIN_FRONT) applyWindowMode(mode);
@@ -810,6 +867,12 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeOpenFloating(JNIEnv *env,
 // Before nativeOpen: a window whose edges do not resize it (a test run's viewer, issue 881: a resize there would have
 // the test's thread reallocate surfaces and wait on this one).
 JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeOpenFixed(JNIEnv *env, jclass c) { openFixed = YES; }
+
+// Before nativeOpen: --lock-display.
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeOpenLocked(JNIEnv *env, jclass c) { lockDisplay = YES; }
+
+// Before nativeOpen: --window-cascade.
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeOpenCascade(JNIEnv *env, jclass c, jint place) { cascade = place; }
 
 // Whether Float on Top is on, for the launch a restarting app comes back in.
 JNIEXPORT jboolean JNICALL Java_dev_apksim_SimWindow_nativeFloating(JNIEnv *env, jclass c) { return floatOnTop; }
@@ -892,7 +955,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativePresent(JNIEnv *env, jcla
     // be stretched over the size the window was let go at).
     if (pinnedForResize && !(simWindow.inLiveResize || scriptedLive)) {
       CGSize b = frameLayer.bounds.size;
-      if (skinOn || (fabs(b.width * deviceScale - devW) <= 2 && fabs(b.height * deviceScale - devH) <= 2)) {
+      if (skinOn || lockDisplay || (fabs(b.width * deviceScale - devW) <= 2 && fabs(b.height * deviceScale - devH) <= 2)) {
         frameLayer.contentsGravity = kCAGravityResize;
         pinnedForResize = NO;
       }
@@ -1081,7 +1144,8 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
                                                                       jboolean navButtonsMode) {
   onMain(^{
     if (!frameLayer) return;
-    CGFloat sh = statusPx / deviceScale, nh = navPx / deviceScale, W = devW / deviceScale, H = devH / deviceScale;
+    // laidOutScale here and in the other overlays: during a drag of a locked window the layer they are in scales them.
+    CGFloat sh = statusPx / laidOutScale, nh = navPx / laidOutScale, W = devW / laidOutScale, H = devH / laidOutScale;
     if (!barsLayer && sh == 0 && nh == 0) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -1129,7 +1193,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
       barsNav = nh;
       barsW = W;
       barsH = H;
-      barsLayer.frame = frameLayer.bounds;
+      barsLayer.frame = CGRectMake(0, 0, W, H);
       statusLayer.hidden = sh == 0;
       statusLayer.frame = CGRectMake(0, 0, W, sh);
       clockLayer.frame = CGRectMake(16, (sh - 15) / 2, 60, 16);
@@ -1160,10 +1224,10 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetSystemBars(JNIEnv *env
 
 // Window size only: the app keeps its pixels, the layer scales them, and input divides by the same factor.
 // 0 = actual size (as opened), 1 = fit the screen's height, 2 = zoom in, 3 = zoom out.
-static void layoutAfterZoom(void);
 static void setZoom(int how) {
   NSWindow *win = simWindow;
   if (!win) return;
+  if (lockDisplay && (win.styleMask & NSWindowStyleMaskFullScreen)) return;  // it fills the screen as it is
   float s = deviceScale;
   NSRect visible = win.screen.visibleFrame;
   CGFloat titleBar = win.frame.size.height - [win contentRectForFrameRect:win.frame].size.height;
@@ -1198,7 +1262,14 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeZoom(JNIEnv *env, jclass 
 static void sizeWindow(BOOL actualSize) {
   NSWindow *win = simWindow;
   // While the user drags an edge the window is already the size asked for (to a pixel): leave it to them.
-  if (win.inLiveResize || scriptedLive || (win.styleMask & NSWindowStyleMaskFullScreen)) return;
+  if (win.inLiveResize || scriptedLive || (win.styleMask & NSWindowStyleMaskFullScreen)) {
+    if (lockDisplay) {
+      sizeLater = YES;
+      if (actualSize) windowedScale = foldWindowed > 0 ? foldWindowed : openScale;
+      fitLocked(YES);
+    }
+    return;
+  }
   int w = outerW(), h = outerH();
   NSRect visible = win.screen.visibleFrame;
   NSRect frame = win.frame;
@@ -1294,6 +1365,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeSetTimeZone(JNIEnv *env, 
 // scripts can check the path a user's resize takes.
 // Returns 0, or 1 while a scripted drag is under way (its steps would undo this one), or 2 with a skin on (the window
 // is the frame's size, and no resize would come of it).
+// ms < 0: a size that need not have a locked display's shape, as full screen or a tile gives the window.
 JNIEXPORT jint JNICALL Java_dev_apksim_SimWindow_nativeDragResize(JNIEnv *env, jclass c, jint wPts, jint hPts, jint ms) {
   __block int refused = 0;
   dispatch_semaphore_t answered = dispatch_semaphore_create(0);
@@ -1304,6 +1376,11 @@ JNIEXPORT jint JNICALL Java_dev_apksim_SimWindow_nativeDragResize(JNIEnv *env, j
     NSWindow *win = simWindow;
     NSRect from = [win contentRectForFrameRect:win.frame];
     void (^set)(CGFloat, CGFloat) = ^(CGFloat w, CGFloat h) {
+      if (lockDisplay && ms >= 0) {  // AppKit keeps a mouse's drag to the display's shape, not a frame that is set
+        CGFloat s = MAX(devW / w, devH / h);
+        w = round(devW / s);
+        h = round(devH / s);
+      }
       NSRect content = [win contentRectForFrameRect:win.frame];
       content.origin.y += content.size.height - h;
       content.size = NSMakeSize(w, h);
@@ -1333,13 +1410,82 @@ JNIEXPORT jint JNICALL Java_dev_apksim_SimWindow_nativeDragResize(JNIEnv *env, j
   return refused;
 }
 
+// The frame view: the window's content while a skin is on (or a plain black one, with a locked display), with the screen
+// view (SimView) inside it at the skin's screen rectangle. Clicks on the frame land here and go no further; the screen
+// view takes its own as before, so the app's coordinates are unchanged. The frame image is a layer above the screen (its hole shows the screen through,
+// and its anti-aliased edge falls over the screen's), clipped by nothing.
+@interface SkinView : NSView
+@end
+@implementation SkinView
+- (BOOL)isFlipped { return YES; }
+- (void)mouseDown:(NSEvent *)e {}
+- (void)mouseDragged:(NSEvent *)e {}
+- (void)mouseUp:(NSEvent *)e {}
+- (void)rightMouseDown:(NSEvent *)e {}
+- (void)scrollWheel:(NSEvent *)e {}
+@end
+
+// ---------------------------------------------------------------- locked display
+
+// The screen view in its container: all of the display, centred. A window's size is in whole points, so a side can be off
+// the display's shape by one: the view takes that point rather than leave a black line.
+static void layoutLocked(void) {
+  NSSize c = lockView.bounds.size;
+  CGFloat w = devW / deviceScale, h = devH / deviceScale;
+  if (fabs(c.width - w) < 1.5) w = c.width;
+  if (fabs(c.height - h) < 1.5) h = c.height;
+  simView.frame = NSMakeRect((c.width - w) / 2, (c.height - h) / 2, w, h);
+}
+
+// A window of a locked display: its content, and the shape and least size its edges can be dragged to.
+static void showLocked(NSWindow *win) {
+  if (!lockView) {
+    lockView = [[SkinView alloc] initWithFrame:NSZeroRect];
+    lockView.wantsLayer = YES;
+    lockView.layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
+  }
+  if (win.contentView != lockView) {
+    [simView removeFromSuperview];
+    win.contentView = lockView;
+    [lockView addSubview:simView];
+    [win makeFirstResponder:simView];
+  }
+  win.contentAspectRatio = NSMakeSize(devW, devH);
+  CGFloat s = MIN(devW, devH) / 160.0;
+  win.contentMinSize = NSMakeSize(devW / s, devH / s);
+  layoutLocked();
+}
+
+// The window has another size: the zoom at which the whole display fits it. The app sees nothing of this. While a drag
+// goes on the overlays are scaled with the picture; they are laid out again, at their own size, once it ends.
+static void fitLocked(BOOL done) {
+  NSSize c = lockView.bounds.size;
+  if (c.width < 1 || c.height < 1) return;
+  deviceScale = MAX(devW / c.width, devH / c.height);
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  if (done) {
+    layoutAfterZoom();
+  } else {
+    layoutLocked();
+    CGFloat k = laidOutScale / deviceScale;
+    // About the corner the overlays are laid out from, not the anchor point, which this transform turns about.
+    CGPoint a = CGPointMake(frameLayer.anchorPoint.x * frameLayer.bounds.size.width, frameLayer.anchorPoint.y * frameLayer.bounds.size.height);
+    CATransform3D t = CATransform3DMakeTranslation(a.x * (k - 1), a.y * (k - 1), 0);
+    frameLayer.sublayerTransform = CATransform3DScale(t, k, k, 1);
+  }
+  [CATransaction commit];
+}
+
 // The overlays are laid out in points: rebuild them for the new window size (the Java side re-sends the bars).
 static void layoutSkin(void);
 static void layoutAfterZoom(void) {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   layoutSkin();  // the screen view into the frame, or back as the window's content
-  if (!skinOn) frameLayer.frame = NSMakeRect(0, 0, devW / deviceScale, devH / deviceScale);
+  if (!skinOn && !lockDisplay) frameLayer.frame = NSMakeRect(0, 0, devW / deviceScale, devH / deviceScale);
+  frameLayer.sublayerTransform = CATransform3DIdentity;
+  laidOutScale = deviceScale;
   [barsLayer removeFromSuperlayer];
   barsLayer = nil;
   darkStatusIcons = darkHandle = -1;
@@ -1449,7 +1595,7 @@ static CGImageRef deviceImage(BOOL lit) {
 // The device's rectangle (the window's content: the skin's frame, or the screen) in the overlay window, which covers
 // the Mac screen the window is on.
 static NSRect foldDeviceRect(void) {
-  NSView *content = simWindow.contentView;
+  NSView *content = lockDisplay && !skinOn ? simView : simWindow.contentView;
   NSRect r = [simWindow convertRectToScreen:[content convertRect:content.bounds toView:nil]];
   NSRect screen = foldWindow.frame;
   r.origin.x -= screen.origin.x;
@@ -1763,7 +1909,10 @@ JNIEXPORT jboolean JNICALL Java_dev_apksim_SimWindow_nativeFoldBegin(JNIEnv *env
 // other panel's pixel density against this one's (DeviceControls' fold): the display's resize and the skin's frame
 // for it both size the window.
 JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeFoldZoom(JNIEnv *env, jclass c, jfloat ratio) {
-  onMain(^{ foldScale = ratio > 0 ? MIN(MAX(deviceScale * ratio, openScale / 2.5f), openScale * 4) : 0; });
+  onMain(^{
+    foldWindowed = ratio > 0 ? MIN(MAX(windowedScale * ratio, openScale / 2.5f), openScale * 4) : 0;
+    foldScale = ratio > 0 ? MIN(MAX(deviceScale * ratio, openScale / 2.5f), openScale * 4) : 0;
+  });
 }
 
 // After the display changed: plays once the new display has drawn two frames (the first after a recreate may be
@@ -1794,21 +1943,6 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeFoldRun(JNIEnv *env, jcla
 }
 
 // ---------------------------------------------------------------- skins
-
-// The frame view: the window's content while a skin is on, with the screen view (SimView) inside it at the skin's
-// screen rectangle. Clicks on the frame land here and go no further; the screen view takes its own as before, so the
-// app's coordinates are unchanged. The frame image is a layer above the screen (its hole shows the screen through,
-// and its anti-aliased edge falls over the screen's), clipped by nothing.
-@interface SkinView : NSView
-@end
-@implementation SkinView
-- (BOOL)isFlipped { return YES; }
-- (void)mouseDown:(NSEvent *)e {}
-- (void)mouseDragged:(NSEvent *)e {}
-- (void)mouseUp:(NSEvent *)e {}
-- (void)rightMouseDown:(NSEvent *)e {}
-- (void)scrollWheel:(NSEvent *)e {}
-@end
 
 // An image turned by quarter turns counterclockwise (1: its top edge on the left), as Skinning.turnRect turns rects.
 static CGImageRef turnImage(CGImageRef img, int q) {
@@ -1847,7 +1981,9 @@ static void layoutSkin(void) {
   if (!win || !simView) return;
   CGFloat s = deviceScale;
   if (!skinOn) {
-    if (win.contentView != simView) {
+    if (lockDisplay) {
+      showLocked(win);
+    } else if (win.contentView != simView) {
       [simView removeFromSuperview];
       win.contentView = simView;
       [win makeFirstResponder:simView];
@@ -2024,7 +2160,7 @@ static void buildKeyboard(void) {
   keyboardLayer = nil;
   keyCount = 0;
   if (!keyboardPx || !frameLayer) return;
-  CGFloat W = devW / deviceScale, H = devH / deviceScale, kh = keyboardPx / deviceScale;
+  CGFloat W = devW / laidOutScale, H = devH / laidOutScale, kh = keyboardPx / laidOutScale;
   CGFloat scale = simWindow.backingScaleFactor ?: 2;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
@@ -2035,7 +2171,7 @@ static void buildKeyboard(void) {
   [frameLayer addSublayer:keyboardLayer];
   NSArray<NSString *> *rows = keyboardSymbols ? @[ @"1234567890", @"@#$%&-+()/", @"*\"':;!?", @"" ]
                                               : @[ @"qwertyuiop", @"asdfghjkl", @"zxcvbnm", @"" ];
-  CGFloat bottomInset = 48 / deviceScale;  // the gesture bar stays under the keyboard
+  CGFloat bottomInset = 48 / laidOutScale;  // the gesture bar stays under the keyboard
   CGFloat rowH = (kh - bottomInset - 8) / 4, gap = 5, kw = (W - gap * 11) / 10;
   for (int r = 0; r < 4; r++) {
     NSString *row = rows[r];
@@ -2142,7 +2278,7 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeShowBanner(JNIEnv *env, j
   NSString *app = strs[0], *title = strs[1], *text = strs[2];
   onMain(^{
     if (!frameLayer) return;
-    CGFloat W = devW / deviceScale, top = 48 / deviceScale + 6;
+    CGFloat W = devW / laidOutScale, top = 48 / laidOutScale + 6;
     CGFloat scale = simWindow.backingScaleFactor ?: 2;
     if (!bannerLayer) {
       bannerLayer = [CALayer layer];
@@ -2693,6 +2829,10 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_SimWindow_nativeWindowState(JNIEnv *en
                                          w.visible && w.isKeyWindow && NSApp.active ? @", key" : @"",
                                          w.level == NSFloatingWindowLevel ? @", floating" : @"", content.width, content.height,
                                          deviceScale];
+      if (lockDisplay && !skinOn) {
+        NSRect r = simView.frame;
+        state = [state stringByAppendingFormat:@", locked, screen %.0fx%.0f at %.0f,%.0f", r.size.width, r.size.height, r.origin.x, r.origin.y];
+      }
       state = [state stringByAppendingString:canvasState()];
     }
     dispatch_semaphore_signal(done);
