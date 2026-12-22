@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
@@ -50,6 +51,7 @@ final class MethodTranslator implements Opcodes {
   private final DexFile dex;
   private MethodVisitor mv;
   private final ClassVisitor splitInto; // Non-null if this method exceeds the JVM's size limit.
+  private ClassWriter pool; // Where the method is written, or null when it is buffered first.
   private final String methodName;
   private String chunkBase;
   private int chunkUnits = CHUNK_UNITS;
@@ -145,6 +147,14 @@ final class MethodTranslator implements Opcodes {
     unitCount = dex.i32(codeOff + 12);
     insnsStart = codeOff + 16;
     debugTypes = DEBUG_TYPES != null && DEBUG_TYPES.equals(owner + "." + methodName);
+  }
+
+  /**
+   * Names the catch types in the class's constant pool ahead of the body, where the exception table used to name them
+   * (it is written after the body now): a class without holes in its ranges keeps its bytes.
+   */
+  void pool(ClassWriter cw) {
+    pool = cw;
   }
 
   private Coverage.Slots cov;
@@ -1754,13 +1764,15 @@ final class MethodTranslator implements Opcodes {
     mv.visitLabel(start);
     LocalRanges lr = locals.isEmpty() ? null : new LocalRanges(labels);
     tracking = lr;
+    List<Covered> covered = tries.isEmpty() ? List.of() : new ArrayList<>();
     for (Try t : tries) {
       int si = addrToInsn[t.start];
       int ei = t.end <= unitCount ? addrToInsn[t.end] : count;
       if (si < 0 || ei < 0 || si >= ei) continue;
       for (Handler h : t.handlers) {
         Label stub = stubs.computeIfAbsent(h.addr, x -> new Label());
-        mv.visitTryCatchBlock(labels[si], labels[ei], stub, h.type == null ? null : internal(h.type));
+        if (pool != null && h.type != null) pool.newClass(internal(h.type));
+        covered.add(new Covered(si, ei, blockOf[insnAt(h.addr)], stub, h.type == null ? null : internal(h.type)));
       }
     }
     copyParams();
@@ -1771,6 +1783,7 @@ final class MethodTranslator implements Opcodes {
       if (reachable) System.arraycopy(blockState[bl], 0, s, 0, regs);
       int covLast = 0; // a line's repeated entries in one block count once
       for (int i = blockStart[bl]; i < blockStart[bl + 1]; i++) {
+        if (reachable && !covered.isEmpty() && !canThrow(op[i])) uncover(covered, i, s, labels);
         if (labels[i] != null) mv.visitLabel(labels[i]);
         if (lr != null) lr.at(i, reachable ? s : null, i == blockStart[bl]);
         // After the parameter copies for insn 0: a breakpoint there must already see the parameters.
@@ -1811,8 +1824,78 @@ final class MethodTranslator implements Opcodes {
       mv.visitLabel(end);
       mv.visitLocalVariable("this", "L" + owner + ";", null, start, end, 0); // Slot 0 is never reassigned.
     }
+    for (Covered c : covered) emitCovered(c, labels);
     mv.visitMaxs(maxStack(), base + regs + 2);
     mv.visitEnd();
+  }
+
+  /** A try range and one of its handlers: instructions [start, end), less the {@code holes} {@link #uncover} found. */
+  private static final class Covered {
+    final int start, end, handler; // handler: its block
+    final Label stub;
+    final String type;
+    BitSet holes; // instructions left out of the JVM's range
+
+    Covered(int start, int end, int handler, Label stub, String type) {
+      this.start = start;
+      this.end = end;
+      this.handler = handler;
+      this.stub = stub;
+      this.type = type;
+    }
+  }
+
+  /**
+   * Leaves instruction i, which cannot throw, out of the JVM's try ranges whose handler reads a register that holds
+   * something else here. D8 lets a try range run over such instructions (a {@code const-wide} of another path placed
+   * between two calls), and to ART they do not reach the handler. The JVM merges the registers of every instruction in
+   * the range: its garbage collector, looking for the references in a frame, then finds a local that is both a long
+   * and the lock the handler releases, and stops the process ("Rewriting method not allowed at this stage").
+   */
+  private void uncover(List<Covered> covered, int i, int[] s, Label[] labels) {
+    for (Covered c : covered) {
+      if (i < c.start || i >= c.end || agrees(c.handler, s)) continue;
+      if (c.holes == null) c.holes = new BitSet();
+      c.holes.set(i);
+      if (labels[i] == null) labels[i] = new Label();
+      if (labels[i + 1] == null) labels[i + 1] = new Label();
+    }
+  }
+
+  /** Whether each register the handler reads has, in s, the JVM type the handler reads it as. */
+  private boolean agrees(int handler, int[] s) {
+    int[] in = blockState[handler];
+    if (in == null) return true; // nothing in the range throws
+    for (int w = 0, o = handler * liveWords; w < liveWords; w++) {
+      for (long bits = liveIn[o + w]; bits != 0; bits &= bits - 1) {
+        int r = (w << 6) + Long.numberOfTrailingZeros(bits);
+        if (in[r] >= 0 && (s[r] < 0 || resolved(s[r]) != resolved(in[r]))) return false;
+      }
+    }
+    return true;
+  }
+
+  /** The exception table entries of one try range and handler: one, or one for each part between holes that can throw. */
+  private void emitCovered(Covered c, Label[] labels) {
+    if (c.holes == null) {
+      mv.visitTryCatchBlock(labels[c.start], labels[c.end], c.stub, c.type);
+      return;
+    }
+    int from = c.start;
+    while (from < c.end) {
+      from = c.holes.nextClearBit(from);
+      if (from >= c.end) return;
+      int to = c.holes.nextSetBit(from);
+      if (to < 0 || to > c.end) to = c.end;
+      // A part that cannot throw needs no entry, and may be empty bytecode, which the JVM refuses as a range (an
+      // unreachable instruction has none).
+      for (int i = from; i < to; i++) {
+        if (!canThrow(op[i]) || blockState[blockOf[i]] == null) continue;
+        mv.visitTryCatchBlock(labels[from], labels[to], c.stub, c.type);
+        break;
+      }
+      from = to;
+    }
   }
 
   /**
