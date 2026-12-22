@@ -4,6 +4,23 @@ Agent reference notes, moved out of AGENTS.md so they are read only when needed.
 code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's index says which.
 
 ## Code notes
+
+- On activity restart, Android's `WindowManagerGlobal.setStoppedState` can wait indefinitely in
+  `Handler.runWithScissors` on a secondary window. Its looper can itself need the host clock.
+  `ShadowSimWindowManagerGlobal` collects matching roots and their subwindows under the window lock,
+  updates local roots immediately and posts to other owners without blocking. A removed root is skipped.
+  Cross-thread updates are ordered on their handler but can finish after the activity resumes.
+  StackWindowsTest holds the secondary looper behind a latch until the returning activity is visible.
+
+- When an activity finishes, `Host.destroyActivity` also removes windows left attached by the activity.
+  Only a window on the current looper can be removed immediately. For another looper,
+  an asynchronous handler posts removal to the owner and rechecks the root before removing it. A normal
+  `MSG_DIE` left a zero-sized root registered after finish. Calling `doDie` directly from the main
+  thread threw `CalledFromWrongThreadException` when a link dispatcher finished with an auxiliary window.
+  Instrumented finishes and task clearing share this cleanup. Test teardown observes the same threading rule.
+  `StackWindowsTest.secondaryWindowFollowsActivityOnItsOwnLooper` leaves its secondary view attached through
+  finish and checks detachment on its owner.
+
 - `Host`: the Android main thread. Activity stack, input dispatch, the frame loop (on the display's vsync, else a 120 Hz grid), and the `--control`
   commands (`runCommand`). A frame is drawn when a shown window is dirty or the shown windows changed (`needsFrame`);
   hidden windows (an activity below the top one) never count, as nothing draws them clean: one left dirty made every
@@ -75,6 +92,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   and finishing the top of a recreated stack left nothing on screen. In test runs a finish only brings activities
   up (a test may have launched several side by side), and UiDevice rotation restores each activity's own state
   (Robolectric's instrumentation recreates ActivityScenario's activities itself on `setQualifiers`).
+- Both plain Back and gesture preview use `keyTarget` before querying a window's back dispatcher. The last root
+  can be a hidden, empty or non-focusable overlay with a callback of its own. Sending Back there could leave
+  the activity below resumed. A visible, sized, focusable dialog still takes priority over the activity.
+  `scripts/overlay-input-check.py` opens a detail under a full overlay and closes it by both routes.
 - `Host.recordIfRunning` (issue 1079): a window's display list is recorded at the end of its traversal, where
   ViewRootImpl draws it (`ShadowSimViewRootImpl.draw`), so its views' draw code runs inside the Choreographer's frame. On a device
   the whole frame (callbacks, measure, layout, draw) is one message of the main looper, before any the frame posted. The

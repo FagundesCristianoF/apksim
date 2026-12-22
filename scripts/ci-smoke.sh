@@ -71,12 +71,22 @@ wait_health() {  # wait_health PORT TOKEN_FILE [MAX_TRIES=240]
 }
 
 if part app; then
+wear="$ROOT/testapks/wearapp/build/outputs/apk/debug/wearapp-debug.apk"
+if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then
+  "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear" "$IMAGE"
+  if [[ -f "$ROOT/runtime/src/main/java/com/google/wear/services/ambient/AmbientManager.java" ]]; then
+    WEAR_MODERN=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-modern" "$IMAGE"
+  fi
+fi
 # scripts/conformance.py reads `am instrument` output and tables two runs (docs/conformance.md); no device needed.
 python3 "$ROOT/scripts/conformance-check.py"
 python3 "$ROOT/scripts/visual-conformance-check.py"
 app_first_checks() {
   docker run --rm --platform "$PLATFORM" -v "$OUT:/work" "$IMAGE" compat --json app.apk > "$OUT/compat.json"
   python3 "$ROOT/scripts/compat-check.py" "$APK" "$OUT/compat.json"
+  # scripts/maestro.py and python3-grpcio stay wired in the image (fails on missing adb, not missing script or grpc).
+  (docker run --rm --platform "$PLATFORM" "$IMAGE" maestro x y 2>&1 || true) | grep -q "cannot find adb on PATH" \
+    || { echo "apksim maestro did not reach maestro.py adb check" >&2; exit 1; }
   docker run --rm --platform "$PLATFORM" -v "$OUT:/work" "$IMAGE" --exit-after-first-frame --shot first.png --jvm -Xlog:cds app.apk \
     > "$OUT/first.log" 2>&1 || { cat "$OUT/first.log"; exit 1; }
   grep first-frame "$OUT/first.log"
@@ -97,6 +107,9 @@ app_first_checks() {
     apksim instance stop "$id"; [ "$(state)" = stopped ]
     apksim instance delete "$id" --yes; [ "$(apksim instance list --json)" = "[]" ]
     echo "apksim instance in the image: ok"'
+  docker run --rm --platform "$PLATFORM" -v "$OUT:/work" "$IMAGE" --device watch --exit-after-first-frame --shot watch-first.png app.apk \
+    > "$OUT/watch-first.log" 2>&1 || { cat "$OUT/watch-first.log"; exit 1; }
+  python3 "$ROOT/scripts/watch-round-check.py" "$OUT/watch-first.png"
   # An app's own copy of a library the runtime uses (Guava) is the one its code gets, in the image's relocated class path
   # too (testapks/library-fixture; a hidden Joiner throws NoSuchMethodError before the first frame).
   cp "$ROOT/testapks/library-fixture/library-fixture.apk" "$OUT/"
@@ -206,8 +219,8 @@ drive 'open apksim://popup-trace' 'wait 2000' 'tap 168 152' 'wait 500' 'tap 168 
   'swipe 200 392 500 392 300' 'wait 1000' >/dev/null
 shown="$(popup)"
 # The open Popup polls its position every frame and draws nothing: settle answers (issue 612).
-drive 'settle 5000 200' | tail -1 | grep -q 'settled in' \
-  || { echo "settle never answered with a Compose Popup open (its position-polling frame loop)" >&2; exit 1; }
+said="$(drive 'settle 5000 200' | tail -1)"
+[[ "$said" == *'settled in'* ]] || { echo "settle never answered with a Compose Popup open (its position-polling frame loop): $said" >&2; exit 1; }
 drive 'tap 143 632' 'wait 1000' >/dev/null
 tapped="$(popup)"
 # A full-screen FLAG_NOT_TOUCHABLE overlay above the activity takes no touch (issue 323): a tap on Settings lands.
@@ -506,8 +519,8 @@ echo "Sensor rates: UI $((n1 - n0)) in 2 s (15 Hz: 30), GAME on a HandlerThread 
 (( n1 - n0 >= 24 && n1 - n0 <= 36 && b1 - b0 >= 85 && b1 - b0 <= 115 )) \
   || { echo "the sensors did not run at the rate asked" >&2; exit 1; }
 # A screen that registers listeners but does not redraw settles (the sensors' ticks are not work that changes the screen).
-drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | tail -1 | grep -q 'settled in' \
-  || { echo "a screen with sensor listeners never settled" >&2; exit 1; }
+said="$(drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | tail -1)"
+[[ "$said" == *'settled in'* ]] || { echo "a screen with sensor listeners never settled: $said" >&2; exit 1; }
 # A frame's drawing comes before the messages posted while the frame ran, as on a device, whose frame is one message
 # (issue 1079): Compose lays out a text set in one step in the window's draw, and its LaunchedEffect ran first, with the
 # layout of the text before. The same of a View's onDraw and a message posted beside its invalidate();
@@ -516,8 +529,8 @@ drive 'back' 'open apksim://sensors?redraw=0' 'wait 1500' 'settle 5000 300' | ta
 drive 'back' >/dev/null
 # A focused EditText's caret blink (Editor$Blink, every 500 ms) is not pending work either (issue 479). Headless
 # carets are steady unless asked, so this instance runs with -Dapksim.caretBlink=true: without it there is no blink.
-drive 'open apksim://edittext' 'wait 1500' 'settle 5000 300' | tail -1 | grep -q 'settled in' \
-  || { echo "a screen with a focused EditText never settled" >&2; exit 1; }
+said="$(drive 'open apksim://edittext' 'wait 1500' 'settle 5000 300' | tail -1)"
+[[ "$said" == *'settled in'* ]] || { echo "a screen with a focused EditText never settled: $said" >&2; exit 1; }
 # ... and it does blink: the caret repaints every 500 ms. None means the property did not reach the instance (or the
 # window has no focus), and the check above would pass with nothing to ignore.
 blinkframes() { drive stats | grep -oE 'frames=[0-9]+' | cut -d= -f2; }
@@ -588,7 +601,19 @@ drive 'back' 'wait 800' >/dev/null
 # Device kinds: what an emulator of each lists (a TV none, a watch adds heart rate, a desktop has no proximity or steps).
 kinds=""
 drive 'sensor light on' >/dev/null
-for k in watch tv desktop phone; do kinds="$kinds $k=$(drive "device $k" 'wait 800' 'sensor' | grep -oE 'sensors: [0-9]+' | tail -1 | cut -d' ' -f2)"; done
+for k in watch tv desktop phone; do
+  kinds="$kinds $k=$(drive "device $k" 'wait 800' 'sensor' | grep -oE 'sensors: [0-9]+' | tail -1 | cut -d' ' -f2)"
+  if [[ "$k" == watch ]]; then
+    drive 'settle 5000 200' 'shot /work/watch-round.png' 'shot --raw /work/watch-raw.png' >"$OUT/watch-shots.log"
+    grep -Fq 'shot /work/watch-round.png -> ok' "$OUT/watch-shots.log"
+    grep -Fq 'shot --raw /work/watch-raw.png -> ok' "$OUT/watch-shots.log"
+    python3 "$ROOT/scripts/watch-round-check.py" "$OUT/watch-round.png" "$OUT/watch-raw.png"
+  fi
+done
+drive 'settle 5000 200' 'shot /work/phone.png' 'shot --raw /work/phone-raw.png' >"$OUT/phone-shots.log"
+grep -Fq 'shot /work/phone.png -> ok' "$OUT/phone-shots.log"
+grep -Fq 'shot --raw /work/phone-raw.png -> ok' "$OUT/phone-shots.log"
+cmp "$OUT/phone.png" "$OUT/phone-raw.png"
 echo "Sensors by device:$kinds"
 [[ "$kinds" == " watch=18 tv=0 desktop=14 phone=20" ]] || { echo "a device kind did not list its sensors" >&2; exit 1; }
 drive 'sensor reset' 'back' 'wait 1000' >/dev/null
@@ -689,10 +714,7 @@ known = (  # open gaps: a default an app could notice (no apostrophes here: macO
     "AssetManager.nativeGetParentThemeIdentifier(",  # 0: Theme.toString leaves the parents out
     "MediaCodec.native_stop(",  # a codec stopped and configured again keeps what was queued
     "MediaCodec.setVideoScalingMode(",  # VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING does not crop
-    "SharedMemory.nSetProt(",  # a read-only memory can still be mapped writable; here apksim saving its font map
     "libcore.io.AsynchronousCloseMonitor.signalBlockedThreads(",  # a thread blocked on a descriptor another closes stays so; here a file (the diff command)
-    "libcore.io.Linux.chown(",  # succeeds for any owner; ContextImpl asks for the app itself
-    "libcore.io.Linux.setxattr(",  # kept nowhere (getxattr has nothing); ContextImpl notes an inode for installd
 )
 if out.startswith("no unshadowed") or out.startswith("not counted"):
     sys.exit(0)

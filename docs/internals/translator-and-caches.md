@@ -31,8 +31,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the runtime's own class path does). Without that, a class or Java resource with a space or a non-ASCII letter in its
   name was not found: Kotlin names the classes of a method's body after the method, so a test called
   `when tapped then ...` ran until its first object or coroutine, then failed with NoClassDefFoundError. `EncodedNamesTest`
-  in the test app checks it. Not done: characters outside the BMP (emoji), whose surrogates the JDK encodes one by one. DEX takes a space in a name only from minSdk 30 (D8 refuses it below), and no comma,
-  parenthesis or `+` at any level.
+  in the test app checks it. DEX takes a space in a name only from minSdk 30 (D8 refuses it below), and no comma,
+  parenthesis or `+` at any level. Not done: characters outside the BMP (emoji), whose surrogates the JDK encodes one by
+  one; and the startup cache of a pair of APKs (`APKSIM_TEST_AOT`, `--build-apk-aot --test`; launch.md "Per-APK AOT
+  cache, test runs") when a class the tests load, or one such a class refers to, has a space in its name. The JDK's
+  `AOTMode=create` stops with `class list format error`, so no cache is built; the tests still pass without it. An APK's
+  launch cache has the same limit when such a class is loaded at startup. Leaving those classes out of the class list
+  `ApkAot` hands to `create` should fix it (tried by hand, on a launch cache only).
   DEX files are mapped from the APK (`DexFile` reads a `ByteBuffer`), not copied onto the heap; compressed ones
   (APKs for older Android versions) are inflated once into the APK's cache entry's `dex/` (`ApkCache`) and mapped from there
   (inflating the test app's 36 MB took ~60 ms a launch). Classes are found by binary search of the DEX's sorted
@@ -208,16 +213,25 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   instruction that can throw (returns cannot), and only there: merging more (a handler's live registers at every
   block of its range, or at a return) typed ints and floats as references and dropped them
   (`-Dapksim.debugTypes=owner/Class.method` reports such a merge). Methods over 64 KB are split automatically
-  (`emitSplit`). In methods without explicit monitors, long straight-line blocks get extra boundaries
-  so they fit into chunks. An invoke or filled-new-array stays with its move-result. A chunk holds 2,500 DEX code
+  (`emitSplit`). Long straight-line blocks get extra boundaries so they fit into chunks. An invoke or filled-new-array stays with its move-result. A chunk holds 2,500 DEX code
   units, about 12 KB of JVM code in most initializers. When a chunk is still over the limit (a call with 40 arguments
   is 3 units and over 200 bytes), `ClassTranslator` translates the class again with half as many units for that
   method, until every chunk fits (issue 1047, `wide-calls.dex`). Overloads that are both split name their chunks apart
   (`fill$apksim$0`, `fill$1$apksim$0`): with one name the JVM ran one overload's code for both. A single oversized
-  instruction can still exceed the limit. Not done: splitting a method with monitor operations. A long block in one is
-  not cut, so it can still fail with MethodTooLargeException, and one whose chunks divide a `synchronized` block fails
-  with IllegalMonitorStateException when it runs, since a JVM method must release the locks it took (`emitSplit` groups
-  blocks without looking at locks). Both were reproduced with generated classes; no fixture covers them.
+  instruction can still exceed the limit.
+  **Locks in a split method** (issue 1094, `monitors-d8-debug.dex`, `monitors-r8.dex`): a JVM method must release the
+  locks it took, so no chunk takes one. A chunk that reaches a monitor-enter or -exit leaves the object in the result's
+  register slot and returns `-2 - instruction`; the driver, the split method itself, does it and calls the chunk with
+  the next block. So a `synchronized` block may be divided anywhere, be larger than a chunk, nest, and be left by an
+  exception or a return; what the monitor instruction itself throws (a null lock) goes to its DEX handlers from the
+  driver. A synchronized method is the same: D8 and R8 write its lock as explicit instructions. HotSpot does not compile
+  a method whose locks it cannot pair (`COMPILE SKIPPED: ... unbalanced monitors`), so a driver with locks is always
+  interpreted; the chunks are not affected. If the stack overflows between driver and chunk, the interpreter releases
+  the driver's locks. Before this, a divided block failed with IllegalMonitorStateException and a long one with
+  MethodTooLargeException. The driver has the size limit too: a `synchronized` block takes about 88 bytes of it, so a
+  split method with more than about 740 of them still fails with MethodTooLargeException (650 worked). Not compared
+  with a device; no app has been seen with the shape. The driver gives a monitor instruction its source line when lines
+  are translated; `check-translator.sh` runs these two fixtures a second time with `-Dapksim.debugInfo=true` for that.
   It also rewrites app calls: `System.loadLibrary` → `Natives`, `new RuntimeShader` →
   `TrackedRuntimeShader`, `Canvas.draw*(…Paint)` of shapes and paths → `GpuCanvas`, `RenderEffect.create*` → `GpuEffects`,
   `new RenderNode` → `GpuRenderNode`, wall-clock reads (`System.currentTimeMillis`, java.time `X.now()`,
@@ -235,6 +249,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   callback compares it with a Choreographer timestamp. The host JVM can have days of uptime while the simulated frame clock has seconds.
   `MethodTranslator` uses `android.os.SystemClock.uptimeNanos()` for that read, both through the React Native
   wrapper and after R8 inlines it (`ReactTimerTest`). Other reads keep host time, so polling loops can make progress.
+  During a normal launch a worker can create a timer partway through a looper turn. `FrameTimerClock`
+  projects the elapsed part of the turn onto simulated uptime without advancing the looper, bounded by
+  the amount Host can catch up. Before polling, Host adds the requested idle sleep to the 50 ms
+  allowance. The next frame anchor resets it. Instrumentation has no Host anchor and keeps its existing clock.
+  `scripts/worker-timer-check.sh` exercises both call sites during one main-thread turn.
   The match needs the timer class and method names. The D8 and R8 fixtures count both clock reads and check
   that a different caller or method still uses host time. In React Native 0.86.3, repeating timers reschedule
   from the frame itself and idle callbacks already use Android uptime. To check the full path, use the
@@ -265,7 +284,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   marking every translated class public would change what `getModifiers()` reports. Instead, before each of app
   code's `Method.invoke`, `Constructor.newInstance`, `Field.get`/`set` and the eight primitive `getX`/`setX` pairs,
   `MethodTranslator.emitInvoke` passes the member, the receiver and the calling class (an `ldc` of the class being
-  translated) to `ArtAccess.method`/`constructor`/`fieldRead`/`fieldWrite`, and makes the call as written on the member
+  translated) to `ArtAccess.method` (by way of `JniNames.method`, "Class names with slashes")/`constructor`/`fieldRead`/`fieldWrite`, and makes the call as written on the member
   that comes back. That is the member itself for a public member of a public class or one already accessible (the
   usual call: two flag reads), and when ART would refuse the call too (a package-private or private member from
   elsewhere, a protected one on another class's instance, a final field written without `setAccessible`); else an
@@ -558,16 +577,33 @@ but `dalvik.system.DexFile`'s natives, where ART opens the files and defines a c
   when the class path has the file, and native code or a loader that expects ClassNotFoundException does not catch it.
   The embedded Cronet's native code asks a ClassLoader of its own (`JNIUtils.JniClassLoader`, whose parent is the app's
   loader) for "internal/J/N": the process ended while the engine was built. The refusal is at the end of the
-  parent chain, in a call the app's Java code makes, so accepting slashes in `ElfLoader.loadFromNative` for the app's
+  parent chain, in a call the app's Java code makes, so accepting slashes from native code for the app's
   own loader was not enough. `JniNames` walks the chain as libcore's `ClassLoader.loadClass` does: an override of the
   app's is called and it and `findClass` get the name as it was asked for, the runtime's and the JDK's loaders get it
-  with dots, a missing class is a ClassNotFoundException. Native code comes by `loadFromNative`; for Java code
+  with dots, a missing class is a ClassNotFoundException. Native code comes by `native/jninames.h` (native.md); for Java code
   `MethodTranslator.byJniName` puts a test of the name before each `loadClass` call on a class loader (super calls too)
-  and leaves the app's own call for any other name, so stack traces of ordinary loads are unchanged.
-  `NativeLoaderTest.ownLoadersFindClassesByJniName` and `DexLoadingTest.loadersTakeNamesWithSlashes` pin it. Not covered,
-  so the JDK's error still comes out: `loadClass` called by reflection (`Method.invoke` then throws it inside an
-  InvocationTargetException) and by native code through `CallNonvirtualObjectMethod`. More lenient than a device: ART's boot loader refuses
-  a slashed name of a platform class nothing has loaded yet when it is asked directly.
+  and leaves the app's own call for any other name, so stack traces of ordinary loads are unchanged. A `loadClass` call
+  on an interface (a loader can implement one by the method it inherits) gets the test too, then one of the receiver's
+  type: what is no class loader keeps its own call. An override of `loadClass(String, boolean)` gets the caller's second
+  argument, by every route; libcore's method does not read it.
+  - By reflection (issue 1097): app code's `Method.invoke` passed its Method through `ArtAccess` already ("Reflective
+    access"); now it goes to `JniNames.method`, which asks `ArtAccess` and gets the arguments too. With a class loader as
+    the receiver, a `loadClass` with a JNI name (either overload, a Method of any class or interface) is made on
+    `JniNames.load` or `loadProtected` with the loader put before the app's arguments (`JniNames.arguments`). The invoke stays in the app's
+    class, so exceptions come in its InvocationTargetException and `Class.forName` sees the same caller; a Method the
+    JDK would refuse, or wrong arguments, go to the JDK as they are. The cost is a type test of the receiver, twice: a
+    call in a loop took 4.0 ns before and after (3.9 and 4.3 ns on a class loader's other methods; best of 25 rounds,
+    the machine busy). Bytecode changes only in the classes that call `Method.invoke` (`translate-all.java`: 142 of the
+    test app's 34,893).
+  - `NativeLoaderTest.ownLoadersFindClassesByJniName` (every way in, over four shapes of loader),
+    `nonvirtualLoadClassSkipsTheLoadersOverride`, `loadClassKeepsResolveForAnOverride`,
+    `loadClassThroughAnInterfaceTakesJniNames`, `reflectiveLoadClassKeepsMethodInvokesRules`,
+    `DexLoadingTest.loadersTakeNamesWithSlashes` and `fixture.Reflect.loadClass` in the translator fixture pin it.
+  - Not covered, so the JDK's error still comes out: `loadClass` through a method handle
+    (`MethodHandles.Lookup.findVirtual` or `unreflect`), a `Method.invoke` that framework code makes for the app, and
+    a JNI call whose method id came from an interface of the app's, not from ClassLoader or the loader's class.
+  - More lenient than a device: ART's boot loader refuses a slashed name of a platform class nothing has loaded yet
+    when it is asked directly.
 - `ShadowSimClassPathUrls` (`libcore.io.ClassPathURLStreamHandler`): Java resources of an archive on a loader's path.
   libcore opens it with a `JarFile` constructor only Android has (NoSuchMethodError); the shadow reads it with the
   JDK's and answers the JDK's own `jar:file:/…/plugin.apk!/a/b.txt` URLs, the form a device's have.

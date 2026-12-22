@@ -15,7 +15,7 @@ Robolectric's VelocityTracker reads its last 20 samples in 200 ms, so a 120 ms h
 drag landed up to ~50 px apart before. On a screen slower than 120 fps the moves take longer than MS (a turn each: a
 300 ms drag at 20 fps ~1.8 s), and a drag under the touch slop stays down ~0.5 s, near a long press; `scripts/drag-check.py`, in ci-smoke.sh),
 `wheel x y amount`, `type text`, `key NAME [count] [ctrl|shift|alt|meta]` (e.g. `key A 1 ctrl`, `key DEL 5`), `back`,
-`paste`, `shot file.png` (app pixels), `shot --skin file.png` (in the skin's frame), `wshot file.ppm` (the real window, captured in-process, or its content layers without chrome when WindowServer has no image for a parked canvas window), `activity`, `stack` (the activity stack from the top, `Class=resumed|paused|stopped|finishing; ...`, or `none`; `adb shell dumpsys activity` reads it), `windows`
+`paste`, `shot file.png` (on round watches, `Host.saveFrame` applies `FrameStream.roundMask` to a private copy, also for first-frame `--shot`), `shot --raw file.png` (all app pixels, including corners), `shot --skin file.png` (in the skin's frame), `wshot file.ppm` (the real window, captured in-process, or its content layers without chrome when WindowServer has no image for a parked canvas window), `activity`, `stack` (the activity stack from the top, `Class=resumed|paused|stopped|finishing; ...`, or `none`; `adb shell dumpsys activity` reads it), `windows`
 (each window's position, size, focus, visibility and owning activity with its lifecycle flags, e.g.
 `.MainActivity{stopped}`), `viewtree [FILE]` (`ViewTree`: every view of every window, indented: class, id name, screen
 position and size, and only what differs from a plain view: invisible/gone, alpha, translate, z, scale, rotation,
@@ -279,9 +279,17 @@ sets both the event ID and Robolectric's separate device reference. `apksim://ro
 and the framework scroll factors across device switches in `ci-smoke.sh`.
 `ambient [on|off]` (Wear OS
 ambient mode through `com.google.android.wearable.compat.WearableActivityController`, apksim's stand-in for the watch's shared
-library, which androidx.wear.ambient finds; never entered unless asked). `--device watch|watch-small|watch-large`: round
+library, which androidx.wear.ambient finds; never entered unless asked). On watches, Wear Compose's
+`rememberAmbientModeManager()` obtains `AmbientManager` through `com.google.wear.Sdk` (`getWearManager`, `hasApiFeature`
+and `isApiVersionAtLeast` returning false, `VERSION_CODES.lookup` returning null, `VERSION.WEAR_SDK_INT`/`RELEASE` 0,
+`VERSION.isIncrementalRelease()` false). Its activity controller delegates to the shared library, including resume,
+pause, destroy and the minute update (`SimRunner.resetState` resets `WearableActivityController` between instrumentation
+tests). Only the activity API is implemented (not `Controller.setAmbientSupportLevel`/`getAmbientSupportLevel`/
+`isAmbientSupportEnabled`/`isAutoResumeEnabled`, `AmbientTransitionListener` transition types, `VERSION_CODES` constants,
+or other Wear SDK managers). Transitions are immediate (`onEnterAmbient(..., true)`). The runtime jar precedes APK classes and `ClassCache.keyPart`
+already covers the SDK classes outside `dev/apksim`. `--device watch|watch-small|watch-large`: round
 (qualifier `round`), UI_MODE_TYPE_WATCH, `android.hardware.type.watch`, no bars; `FrameStream.roundMask` clears the corners of
-streamed frames. Not done: a round mask in the Mac window, tiles and complications, a Wear test app.
+streamed frames and default `shot` / first-frame `--shot` captures (unless `shot --raw`). Not done: a round mask in the Mac window, tiles and complications, a Wear test app.
 `bars [status on|off|toggle] [nav gesture|buttons|off|toggle]` (`SystemBars`; `buttons`: three-button navigation, a
 48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
 so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and
@@ -347,8 +355,10 @@ beside a spinning ProgressBar, a node after 1.5 s and a label going away (`apksi
 erase with each slot's `<slot>.device/` (its /sdcard and Settings values, `SlotDevice`).
 `scripts/ctl.py list` / `ctl.py [@PID|@PORT|@APKNAME] CMD [ARGS] [';' CMD...]` finds running instances by themselves
 (each writes `work/tmp/<pid>/control.port`, and `launch.info` with APK, device and launch owner); `--control auto` takes a free port.
-`ctl.py` and `drive.py` redact sensitive payloads (`type`, `paste`, `autofill`, `clipboard`, `rec secrets`) in their
-output/error formatting; `Host.sendChar` falls back to `InputConnection.commitText` (with UTF-16 surrogate pair
+`ctl.py` (for a chain of commands) and `drive.py` print the length instead of the text of `type`, `type64`, `autofill fill`,
+`devpush` (not its package), the last word (the extras) of `system deliver|result|bind|broadcast`, `clipboard set` and `auth`: the list the instance's own
+log line uses (`Host`), plus the last two. `scripts/control-echo-check.py` (CI quick check, a fake control socket) keeps both clients to it;
+`Host.sendChar` falls back to `InputConnection.commitText` (with UTF-16 surrogate pair
 buffering and `ACTION_MULTIPLE` fallback) for non-ASCII characters.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request
 line is closed unanswered, always: a page in the user's browser can POST to a loopback port, and the lines of its body

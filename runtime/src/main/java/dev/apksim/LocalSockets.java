@@ -294,6 +294,87 @@ public final class LocalSockets {
           HostOs.apkAbi().equals("x86_64") ? "x86_64" : "aarch64");
     }
 
+    /** Os.gettid: as Process.myTid (it answered 0). */
+    @Implementation
+    protected int gettid() {
+      return android.os.Process.myTid();
+    }
+
+    /** Os.readlink, which answered null: how an app asks where a descriptor's path in /proc/self/fd leads. */
+    @Implementation
+    protected String readlink(String path) throws android.system.ErrnoException {
+      try {
+        return java.nio.file.Files.readSymbolicLink(java.nio.file.Path.of(path)).toString();
+      } catch (IOException e) {
+        throw errno("readlink", e);
+      }
+    }
+
+    private static android.system.ErrnoException errno(String call, IOException e) {
+      return new android.system.ErrnoException(call, switch (e) {
+        case java.nio.file.NotLinkException x -> OsConstants.EINVAL;
+        case java.nio.file.NoSuchFileException x -> OsConstants.ENOENT;
+        case java.nio.file.AccessDeniedException x -> OsConstants.EACCES;
+        default -> OsConstants.EIO;
+      });
+    }
+
+    /**
+     * Os.stat and Os.lstat in /proc say what native code's do. Robolectric's ask java.io.File, for which a descriptor's
+     * path in /proc/self/fd is no link, and a pipe's is nothing at all.
+     */
+    @Implementation
+    public android.system.StructStat stat(String path) throws android.system.ErrnoException {
+      return inProc(path) ? procStat("stat", path) : FileAttributes.owned(super.stat(path), path);  // lstat's too, which asks this one
+    }
+
+    @Implementation
+    protected android.system.StructStat lstat(String path) throws android.system.ErrnoException {
+      return inProc(path) ? procStat("lstat", path, java.nio.file.LinkOption.NOFOLLOW_LINKS) : super.lstat(path);
+    }
+
+    private static boolean inProc(String path) {
+      return path != null && (path.equals("/proc") || path.startsWith("/proc/"));
+    }
+
+    private static android.system.StructStat procStat(String call, String path, java.nio.file.LinkOption... links) throws android.system.ErrnoException {
+      try {
+        java.util.Map<String, Object> a = java.nio.file.Files.readAttributes(java.nio.file.Path.of(path), "unix:*", links);
+        int owner = path.matches("/proc/(self|\\d+)(/.*)?") ? android.os.Process.myUid() : 0;  // the host's user is the app here
+        long size = (Long) a.get("size");
+        return new android.system.StructStat((Long) a.get("dev"), (Long) a.get("ino"), (Integer) a.get("mode"), (Integer) a.get("nlink"), owner, owner,
+            (Long) a.get("rdev"), size, seconds(a, "lastAccessTime"), seconds(a, "lastModifiedTime"), seconds(a, "ctime"), 4096, (size + 511) / 512);
+      } catch (IOException e) {
+        throw errno(call, e);
+      }
+    }
+
+    private static long seconds(java.util.Map<String, Object> attributes, String name) {
+      return ((java.nio.file.attribute.FileTime) attributes.get(name)).to(java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    // Os.getuid and the like: as Process.myUid, and as stat tells of the app's files (they answered 0, which is root).
+    // An app's group has its uid's number.
+    @Implementation
+    protected int getuid() {
+      return android.os.Process.myUid();
+    }
+
+    @Implementation
+    protected int geteuid() {
+      return android.os.Process.myUid();
+    }
+
+    @Implementation
+    protected int getgid() {
+      return android.os.Process.myUid();
+    }
+
+    @Implementation
+    protected int getegid() {
+      return android.os.Process.myUid();
+    }
+
     /** Robolectric's own poll, for descriptors that are not a LocalServerSocket's. */
     private int original(StructPollfd[] fds, int timeoutMs) throws android.system.ErrnoException {
       try {
@@ -321,6 +402,63 @@ public final class LocalSockets {
     @Implementation
     protected void chmod(String path, int mode) throws android.system.ErrnoException {
       applyMode(path, mode);
+    }
+
+    /** Os.fchmod: {@link #chmod} of the file the descriptor has open; what is no file with a path (a pipe, a deleted file) keeps its mode. */
+    @Implementation
+    protected void fchmod(FileDescriptor fd, int mode) throws android.system.ErrnoException {
+      requireValid(fd, "fchmod");
+      String path;
+      try {
+        path = Descriptors.path(fd);
+      } catch (IOException e) {
+        return;
+      }
+      applyMode(path, mode);
+    }
+
+    // Who owns a file, and its extended attributes: FileAttributes.
+    @Implementation
+    @Override
+    protected android.system.StructStat fstat(FileDescriptor fd) throws android.system.ErrnoException {
+      android.system.StructStat s = super.fstat(fd);
+      return fd != null && fd.valid() ? FileAttributes.owned(s, fd) : s;
+    }
+
+    @Implementation
+    protected void chown(String path, int uid, int gid) throws android.system.ErrnoException {
+      FileAttributes.chown("chown", path, uid, gid);
+    }
+
+    @Implementation
+    protected void lchown(String path, int uid, int gid) throws android.system.ErrnoException {
+      FileAttributes.chown("lchown", path, uid, gid, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+    }
+
+    @Implementation
+    protected void fchown(FileDescriptor fd, int uid, int gid) throws android.system.ErrnoException {
+      requireValid(fd, "fchown");
+      FileAttributes.requireOwnIds("fchown", uid, gid);
+    }
+
+    @Implementation
+    protected byte[] getxattr(String path, String name) throws android.system.ErrnoException {
+      return FileAttributes.get(path, name);
+    }
+
+    @Implementation
+    protected String[] listxattr(String path) throws android.system.ErrnoException {
+      return FileAttributes.list(path);
+    }
+
+    @Implementation
+    protected void removexattr(String path, String name) throws android.system.ErrnoException {
+      FileAttributes.remove(path, name);
+    }
+
+    @Implementation
+    protected void setxattr(String path, String name, byte[] value, int flags) throws android.system.ErrnoException {
+      FileAttributes.set(path, name, value, flags);
     }
 
     private static void requireValid(FileDescriptor fd, String fn) throws android.system.ErrnoException {

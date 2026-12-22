@@ -175,8 +175,9 @@ final class InstallState {
    * Chrome, so the provider is Google's. Apps read its version at startup for diagnostics and crash reports, from
    * WebView.getCurrentWebViewPackage() (the framework's own is null until a WebView package is loaded) and then from
    * getPackageInfo; both had nothing, and an app whose startup did not catch the NameNotFoundException stopped there
-   * (issue 874). Only the package: none of its code runs, and
-   * a page is drawn by the engine of dev.apksim.web, whose own version is in the user agent.
+   * (issue 874). The update service names this package too, for code that asks it before the first WebView. Only the
+   * package: none of its code runs, and a page is drawn by the engine of dev.apksim.web, whose own version is in the
+   * user agent.
    */
   private static void standInWebView(Application app) {
     try {
@@ -193,12 +194,16 @@ final class InstallState {
         pi.applicationInfo.packageName = WEBVIEW;
         pi.applicationInfo.name = "Android System WebView";
         pi.applicationInfo.enabled = true;
+        pi.applicationInfo.metaData = new android.os.Bundle();
+        pi.applicationInfo.metaData.putString("com.android.webview.WebViewLibrary", "libwebviewchromium.so");
         pi.applicationInfo.flags = android.content.pm.ApplicationInfo.FLAG_SYSTEM
             | android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP;
         org.robolectric.Shadows.shadowOf(pm).addPackage(pi);
         pi = pm.getPackageInfo(WEBVIEW, 0);
       }
       dev.apksim.web.WebShadows.ShadowSimWebView.setCurrentWebViewPackage(pi);
+      org.robolectric.shadows.ShadowServiceManager.addBinderService("webviewupdate",
+          android.webkit.IWebViewUpdateService.class, new WebViewUpdateService(pi));
     } catch (Exception | Error e) {
       System.err.println("[apksim] stand-in WebView: " + e);
     }
