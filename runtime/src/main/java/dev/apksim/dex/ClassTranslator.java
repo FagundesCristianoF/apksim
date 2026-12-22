@@ -211,7 +211,8 @@ public final class ClassTranslator implements Opcodes {
         cw.visitInnerClass(im, name, im.substring(name.length() + 1), ACC_PUBLIC | ACC_STATIC);
       }
     }
-    if (classAnnots != 0) writeAnnotations(classAnnots, (d, v) -> cw.visitAnnotation(d, v));
+    boolean retained = classAnnots != 0 && writeAnnotations(classAnnots, (d, v) -> cw.visitAnnotation(d, v)).contains(RETENTION);
+    if ((access & ACC_ANNOTATION) != 0 && !retained) writeRuntimeRetention();
 
     if (classData != 0) {
       DexFile.Cursor cur = dex.new Cursor(classData);
@@ -533,7 +534,22 @@ public final class ClassTranslator implements Opcodes {
     AnnotationVisitor visit(String descriptor, boolean visible);
   }
 
-  private void writeAnnotations(int set, AnnotationSink sink) {
+  private static final String RETENTION = "Ljava/lang/annotation/Retention;";
+
+  /**
+   * ART shows an annotation when the DEX file marks that use of it as visible at run time, and never asks the
+   * annotation's own type. The JVM asks it: a type with no {@code @Retention} is CLASS there, and its annotations are not
+   * shown. Minifiers drop {@code @Retention} for that reason, so a type without it gets it back.
+   */
+  private void writeRuntimeRetention() {
+    AnnotationVisitor av = cw.visitAnnotation(RETENTION, true);
+    av.visitEnum("value", "Ljava/lang/annotation/RetentionPolicy;", "RUNTIME");
+    av.visitEnd();
+  }
+
+  /** Writes the set's annotations that a program can read, and returns their types. */
+  private Set<String> writeAnnotations(int set, AnnotationSink sink) {
+    Set<String> written = new java.util.HashSet<>();
     int n = dex.i32(set);
     for (int i = 0; i < n; i++) {
       int[] item = setItem(set, i);
@@ -541,12 +557,14 @@ public final class ClassTranslator implements Opcodes {
       DexFile.Cursor cur = dex.new Cursor(item[1]);
       String type = dex.type(cur.uleb());
       if (stripKotlinMetadata && "Lkotlin/Metadata;".equals(type)) continue;
+      written.add(type);
       AnnotationVisitor av = sink.visit(type, true);
       if (av != null) {
         writeValues(av, readElements(cur));
         av.visitEnd();
       }
     }
+    return written;
   }
 
   private void writeParamAnnotations(int listOff, MethodVisitor mv) {
@@ -607,7 +625,9 @@ public final class ClassTranslator implements Opcodes {
         return dex.method((int) unsigned(cur, arg));
       case 0x1b: {
         DexFile.FieldRef f = dex.field((int) unsigned(cur, arg));
-        return new EnumConst(f.owner(), f.name());
+        // DEX names the constant by its field, the JVM by Enum.name(): R8 renames only the first.
+        String constant = hierarchy.enumConstant(f.ownerInternal(), f.name(), f.type());
+        return new EnumConst(f.owner(), constant != null ? constant : f.name());
       }
       case 0x1c: {
         int n = cur.uleb();

@@ -21,11 +21,27 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `translate-all.java`: 154 of the test app's 34,893 classes changed and 1,246 of the app's 51,163, the ones with
   such an instruction in a try range. The table is written after the body, so `MethodTranslator.pool` names its catch
   types in the constant pool first, where they were: without that 1,477 and 3,336 classes differed, most in order only.
+- An enum constant in an annotation is written by its `Enum.name()`, not by the field DEX names (`dex/EnumNames`). ART
+  reads the field; the JVM's class file holds the name and looks it up (`Enum.valueOf`). R8 renames the fields and not
+  the names, so in a minified app reading such an element threw `EnumConstantNotPresentException`, `getAnnotation` threw
+  `AnnotationFormatError: Invalid default` for a default value, and a new field name that is another constant's name
+  gave that other constant. The name is read from the enum's static initializer, followed in one line through
+  `new-instance`, the constructor (to `Enum.<init>`) and `sput-object`; where it does not tell, and for the platform's
+  enums, the field's name is used as before. The enum can be in another DEX file, and a constant's own class in a third:
+  `Hierarchy.enumConstant` asks the whole app, and the class cache records the answer. Checked (2026-12-22): `enum-names/` in
+  the translator fixture fails without it, and without the look-up over DEX files; in two large apps every constant of the
+  apps' own enums resolves, 243 (227 to a name the field no longer has) and 1,888 (none renamed).
 - Translated calls to `Thread.getStackTrace()` include ART's native `VMStack.getThreadStackTrace` frame when
   the thread captures its own stack. Some logging libraries index directly into the Android stack to find their
   caller. The translator applies the adjustment after the call so it preserves virtual dispatch and adds no
   apksim frame to the capture. `stack-trace.dex` checks the caller positions and that a terminated thread
   still returns an empty stack.
+- An annotation type without `@Retention` is written with `@Retention(RUNTIME)` (`ClassTranslator.writeRuntimeRetention`).
+  ART shows an annotation when the DEX file marks that use as visible at run time and does not ask its type; the JVM
+  asks the type, where none means CLASS, and hides the annotation. Minifiers drop `@Retention` from the type, so
+  `getAnnotation` gave null for annotations the app reads. A `@Retention` that is there is left as it is. Seen by an app
+  only as a `Retention` on the annotation type that a device would not show. Checked (2026-12-22):
+  `annotation-retention.dex` fails without it; of two large apps' annotation types 19 of 130 and 162 of 162 have none.
 - `AppClasses`: adds an `apksim:` URL to the JVM app class path. Class bytes are translated from DEX on demand.
   The JDK percent-encodes the name it asks that URL for, so its handler decodes it (`MappedClassPath.decodePercent`, as
   the runtime's own class path does). Without that, a class or Java resource with a space or a non-ASCII letter in its
@@ -68,7 +84,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   volume repeat PIDs. `scripts/apk-cache-check.sh` checks it (CI: `ci-smoke.sh`).
 - `ClassCache`: translated classes kept between launches in `work/cache/classes/<runtime hash>/<dex crc>.pack`.
   An entry is used only while the "is X an interface?" answers it was translated with still hold, and the
-  hierarchy answers a retargeted super call used (the translator's only inputs from other classes; each kept as 14
+  hierarchy answers a retargeted super call used, and the names of the enum constants its annotations hold (the
+  translator's only inputs from other classes; the last two kinds each kept as 14
   bits of a hash in two one-byte answers, so a changed hierarchy leaves a stale entry in use once in ~16,000).
   `<package>.classes` lists what the app loaded, so worker threads pre-translate the classes of changed DEX files once
   the app asks for its first class. `--jvm -Dapksim.classCache=false` turns it off.

@@ -8,6 +8,13 @@ app). It is built from source (`manager/scripts/build-app.sh`); no release ships
 and reads its JSON lines, and runs `create --json`, `inspect`, `set`, `start`, `stop` and `delete` for the rest. So the command line and
 the window agree, quitting the manager leaves the instances running, and the `snapshot` line brings them back when it
 opens again. What the app keeps for itself is in its preferences: empty categories, saved filters, the layout.
+They are under its bundle id, `com.thuongtin.apksim.manager`. It was `dev.apksim.manager`: the first launch under the
+new id copies the settings the new one lacks (`EarlierSettings`) and leaves the old ones where they are. It happens in
+`Options.defaults`, through which every setting is read, so it comes before the first one is.
+
+**The icon is code**: `build-app.sh` runs `make-icon.swift`, which draws every size of `AppIcon.icns`. Up to 32 pixels it
+is another drawing, screens only, on whole pixels. `swift manager/scripts/make-icon.swift OUT.icns FOLDER` also writes
+PNGs of 1024, 128, 32 and 16 pixels to look at.
 
 - `ManagerCore` is the logic, without a window: the query and its completions, the plan of a batch, the launch queue
   (4 starting at once, 40 running, 400 MB each with 16 GB left to the Mac), reading the events. `swift test` covers it.
@@ -16,6 +23,10 @@ opens again. What the app keeps for itself is in its preferences: empty categori
   use the Mac's own connection. The day `--proxy` exists, both change together.
 - Opening shows the window (`--window nofocus`), of one instance or many. "Mở ẩn" (`BatchAction.startHidden`) opens
   with `--window canvas`, waiting in the menu bar; the queue starts the two kinds with separate commands.
+- The switch "Cho Android CLI/adb điều khiển" is `set --adb on|off`, part of an instance's `Labels`, so it is undone like
+  one; it is read at the next start, and the details say so while the instance runs otherwise. The serial is in the
+  "ADB" column and the details, with "Chép serial adb" in the menus (one a line for several). An apksim that does not
+  send `adb` gets no `--adb` and the switch is not shown.
 - A command's answer is laid over the rows the events bring: a refusal stays on a closed row until it opens or fails by
   itself (`Refusal`), a row that cannot be decoded is shown as broken, and a line that cannot is said in the window.
 - What is typed or pasted is cleaned as `instance.py` wants it before it is sent (`printable`), and what is too long

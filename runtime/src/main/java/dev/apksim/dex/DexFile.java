@@ -309,6 +309,27 @@ public final class DexFile {
     return java.util.Arrays.copyOf(out, n);
   }
 
+  /** Where the code of a direct method (a constructor, a static initializer) the class defines is, or 0. */
+  int codeOf(int classDefIdx, String name, String descriptor) {
+    int data = i32(classDefOffset(classDefIdx) + 24);
+    if (data == 0) return 0;
+    Cursor cur = new Cursor(data);
+    int fields = cur.uleb() + cur.uleb(), direct = cur.uleb();
+    cur.uleb();
+    for (int i = 0; i < fields; i++) {
+      cur.uleb();
+      cur.uleb();
+    }
+    for (int i = 0, idx = 0; i < direct; i++) {
+      idx += cur.uleb();
+      cur.uleb();
+      int code = cur.uleb();
+      MethodRef m = method(idx);
+      if (m.name().equals(name) && m.descriptor().equals(descriptor)) return code;
+    }
+    return 0;
+  }
+
   public int classAccess(int classDefIdx) {
     return i32(classDefOffset(classDefIdx) + 4);
   }

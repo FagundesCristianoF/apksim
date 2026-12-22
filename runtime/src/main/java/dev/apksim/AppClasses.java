@@ -264,9 +264,9 @@ final class AppClasses {
     return false;
   }
 
-  private static dev.apksim.dex.Hierarchy.Shape installedShape(String cls, String name, String desc) {
+  private static dev.apksim.dex.Hierarchy.Definition installedDefinition(String cls) {
     for (AppClasses a : INSTALLED) {
-      if (a.find(cls) != null) return a.shape(cls, name, desc);
+      if (a.find(cls) != null) return a.definition(cls);
     }
     return null;
   }
@@ -787,21 +787,33 @@ final class AppClasses {
    * puts a class and its superclass in different files.
    */
   private dev.apksim.dex.Hierarchy.Shape shape(String cls, String name, String desc) {
+    return hierarchy.of(cls, name, desc);
+  }
+
+  /** The name of the constant a static field of the app's enum holds, or null; found as {@link #shape} finds a class. */
+  private String enumConstant(String cls, String field, String fieldType) {
+    return hierarchy.enumConstant(cls, field, fieldType);
+  }
+
+  private final dev.apksim.dex.Hierarchy hierarchy = dev.apksim.dex.Hierarchy.of(this::definition);
+
+  /** Where a class is defined, for {@link #hierarchy}: this thread's view of its DEX file and its index there. */
+  private dev.apksim.dex.Hierarchy.Definition definition(String cls) {
     int[] at = find(cls);
     if (at == null) {
-      if (target != null) return target.shape(cls, name, desc);
+      if (target != null) return target.definition(cls);
       if (resolver == null) return null;
       // Code loaded at run time: another file of its path, or the app's own classes, which its loader's parents
       // usually hold.
       AppClasses sibling = sibling(cls);
-      return sibling != null ? sibling.shape(cls, name, desc) : installedShape(cls, name, desc);
+      return sibling != null ? sibling.definition(cls) : installedDefinition(cls);
     }
-    DexFile d = dexView(at[0]);
-    return new dev.apksim.dex.Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.declaresMethod(at[1], name, desc));
+    return new dev.apksim.dex.Hierarchy.Definition(dexView(at[0]), at[1]);
   }
 
   /**
-   * The cache's key for a hierarchy question: {@code NUL class NUL method descriptor}; the same with a NUL after it
+   * The cache's key for a hierarchy question: {@code NUL class NUL method descriptor}, or {@code NUL enum NUL field:type} for
+   * the name of the constant a field holds; the same with a NUL after it
    * holds the next bits of the answer's hash ({@link #shapeAnswer}).
    */
   private static final char HIERARCHY = '\0';
@@ -822,16 +834,23 @@ final class AppClasses {
   /** Each hierarchy question's {@link #shapeHash}: its two keys are checked together, for every class read from a pack. */
   private final ConcurrentHashMap<String, Long> shapeHashes = new ConcurrentHashMap<>();
 
-  /** A hash (32 bits) of the answer to a hierarchy question ({@code NUL class NUL method descriptor}), or -1 for none. */
+  /** A hash (32 bits) of the answer to a hierarchy question ({@link #HIERARCHY}), or -1 for none. */
   private long shapeHash(String question) {
     int sep = question.indexOf(HIERARCHY, 1);
     String cls = question.substring(1, sep);
     String rest = question.substring(sep + 1);
     int paren = rest.indexOf('(');
-    var sh = shape(cls, rest.substring(0, paren), rest.substring(paren));
-    if (sh == null) return -1;
+    String answer;
+    if (paren < 0) {
+      int colon = rest.indexOf(':');
+      answer = enumConstant(cls, rest.substring(0, colon), rest.substring(colon + 1));
+    } else {
+      var sh = shape(cls, rest.substring(0, paren), rest.substring(paren));
+      answer = sh == null ? null : sh.superclass() + "\n" + String.join("\n", sh.interfaces()) + "\n" + sh.declares();
+    }
+    if (answer == null) return -1;
     java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-    crc.update((sh.superclass() + "\n" + String.join("\n", sh.interfaces()) + "\n" + sh.declares()).getBytes(StandardCharsets.UTF_8));
+    crc.update(answer.getBytes(StandardCharsets.UTF_8));
     return crc.getValue();
   }
 
@@ -1015,11 +1034,25 @@ final class AppClasses {
       out = new ClassTranslator(dex, at[1], owner -> {
         answers.computeIfAbsent(owner, o -> (byte) answer(o));
         return isInterface(owner);
-      }, (cls, name, desc) -> {
-        String question = HIERARCHY + cls + HIERARCHY + name + desc;
-        answers.computeIfAbsent(question, o -> (byte) answer(o));
-        answers.computeIfAbsent(question + HIERARCHY, o -> (byte) answer(o));
-        return shape(cls, name, desc);
+      }, new dev.apksim.dex.Hierarchy() {
+        @Override
+        public Shape of(String cls, String name, String desc) {
+          asked(cls, name + desc);
+          return shape(cls, name, desc);
+        }
+
+        @Override
+        public String enumConstant(String cls, String field, String fieldType) {
+          if (cls.startsWith("java/")) return null; // most annotations' own: never an app's class
+          asked(cls, field + ":" + fieldType);
+          return AppClasses.this.enumConstant(cls, field, fieldType);
+        }
+
+        private void asked(String cls, String what) {
+          String question = HIERARCHY + cls + HIERARCHY + what;
+          answers.computeIfAbsent(question, o -> (byte) answer(o));
+          answers.computeIfAbsent(question + HIERARCHY, o -> (byte) answer(o));
+        }
       }, sink, stripKotlinMetadata).translate();
     } catch (RuntimeException e) {
       // The class loader would report this only as "class not found".

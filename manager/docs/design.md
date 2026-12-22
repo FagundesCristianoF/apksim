@@ -20,6 +20,10 @@ cd manager && swift test --scratch-path .build/tests
 App nằm trên ổ ngoài thì macOS hỏi quyền dùng ổ đĩa ở lần mở đầu. Bản build ký ad hoc có chữ ký mới mỗi lần build, nên
 macOS hỏi lại; ký bằng một danh tính cố định (`SIGN_IDENTITY`) thì không.
 
+Bundle id là `com.thuongtin.apksim.manager`. Bản cũ là `dev.apksim.manager`: lần mở đầu, app chép những thiết lập còn thiếu
+từ đó sang, không ghi đè và không xóa bản cũ. macOS coi đây là app khác, nên hỏi lại các quyền đã cấp. Icon do
+`manager/scripts/make-icon.swift` vẽ lúc build.
+
 ## 1. Mô hình
 
 Một app (APK, hoặc bộ APK chia nhỏ `.xapk`, `.apks`, `.apkm`, thư mục APK) có nhiều instance. Mỗi instance là một thiết bị riêng:
@@ -147,6 +151,15 @@ trong hàng và hiện thứ tự.
 Bấm mở là cửa sổ thiết bị hiện ngay (`--window nofocus`: nằm trên các cửa sổ khác nhưng không giành bàn phím), xếp lệch
 nhau khi mở nhiều cái. "Mở ẩn" là lựa chọn phụ (`--window canvas`): chờ ở menu bar. Kéo cạnh cửa sổ chỉ phóng to thu nhỏ
 hình, giữ tỷ lệ của thiết bị; độ phân giải và mật độ app thấy không đổi.
+
+### adb và Android CLI
+
+Mỗi instance đang mở là một thiết bị adb riêng, nên `adb -s` và `android --device=` điều khiển được nhiều cái cùng lúc.
+Công tắc "Cho Android CLI/adb điều khiển" nằm trong tab Tổng quan và form tạo, mặc định bật, có hiệu lực từ lần mở sau.
+Serial hiện ở cột ADB và tab Tổng quan, có nút chép; menu "Chép serial adb" chép của mọi instance đang chọn, mỗi dòng
+một cái. Cổng adb chỉ nghe loopback nhưng không có mật khẩu, nên mọi tiến trình trên máy đều điều khiển được instance khi
+công tắc bật; dòng chú thích dưới công tắc nói điều này. Serial giữ nguyên qua các lần mở nếu chỗ đó còn trống; hết 16
+chỗ emulator thì dùng `localhost:PORT` (docs/instances.md, "adb and the Android CLI").
 
 ## 5. Chưa hỗ trợ
 

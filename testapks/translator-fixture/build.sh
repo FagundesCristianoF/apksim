@@ -55,6 +55,17 @@ java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --debug --min-api 26 --lib "$A
   --output "$OUT/long" "$OUT/long/fixture/Checks.class"
 cp "$OUT/long/classes.dex" "$HERE/long-block.dex"
 
+# Annotations whose types carry no @Retention, as some minifiers leave them: the uses are compiled against the types as
+# written, and the types once more without it.
+mkdir -p "$OUT/retention/classes" "$OUT/retention/bare" "$OUT/retention/dex"
+javac --release 11 -nowarn -d "$OUT/retention/classes" "$HERE"/src-retention/fixture/*.java
+grep -v Retention "$HERE/src-retention/fixture/Storage.java" > "$OUT/retention/bare/Storage.java"
+javac --release 11 -nowarn -d "$OUT/retention/classes" "$OUT/retention/bare/Storage.java"
+# --intermediate: D8 leaves annotations for the build only out of a final DEX file.
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --intermediate --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/retention/dex" "$OUT/retention/classes"/fixture/*.class
+cp "$OUT/retention/dex/classes.dex" "$HERE/annotation-retention.dex"
+
 # Calls with 40 arguments: 3 DEX code units each, over 200 bytes of JVM code in a chunk of a split method, so chunks of
 # the usual size are over the JVM's limit too. In a static initializer, and in two overloads, whose chunks must not
 # share names (issue 1047): their array is in different registers, so either one's code fails for the other.
@@ -308,3 +319,19 @@ cp "$OUT/monitors/d8/classes.dex" "$HERE/monitors-d8-debug.dex"
 java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$ANDROID_JAR" \
   --pg-conf "$OUT/monitors/rules.pro" --output "$OUT/monitors/r8" "$OUT/monitors/in.jar"
 cp "$OUT/monitors/r8/classes.dex" "$HERE/monitors-r8.dex"
+
+# Enum constants in annotations, in a minified app over several DEX files: the enums' fields are renamed, their names are
+# not, and the class that uses them is in another file (R8 gives a feature its own).
+mkdir -p "$OUT/enum/classes" "$OUT/enum/base" "$OUT/enum/feature" "$HERE/enum-names"
+javac --release 11 -nowarn -d "$OUT/enum/classes" "$HERE"/src-enum/fixture/*.java
+(cd "$OUT/enum/classes" && jar cf "$OUT/enum/base.jar" fixture/EnumMarks*.class && jar cf "$OUT/enum/feature.jar" fixture/Checks*.class)
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 26 --lib "$ANDROID_JAR" --pg-conf "$HERE/src-enum/rules.pro" \
+  --output "$OUT/enum/base" --feature "$OUT/enum/feature.jar" "$OUT/enum/feature" "$OUT/enum/base.jar"
+# Each class of the base in a file of its own: a constant's own class can be in another DEX file than its enum.
+mkdir -p "$OUT/enum/split"
+java -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --file-per-class --min-api 26 --lib "$ANDROID_JAR" \
+  --output "$OUT/enum/split" "$OUT/enum/base/classes.dex"
+rm -f "$HERE"/enum-names/*.dex
+cp "$OUT/enum/feature/classes.dex" "$HERE/enum-names/classes.dex"
+n=2
+while IFS= read -r f; do cp "$f" "$HERE/enum-names/classes$n.dex"; n=$((n + 1)); done < <(find "$OUT/enum/split" -name '*.dex' | LC_ALL=C sort)
