@@ -59,7 +59,7 @@ public final class TranslatorCheck {
 
   /**
    * A folder of classes.dex, classes2.dex...: one app over several DEX files, as R8 writes it, each class translated
-   * with the whole app's hierarchy (as AppClasses does) and fixture.MultiImpl.run() the check.
+   * with the whole app's hierarchy (as AppClasses does) and run() of fixture.MultiImpl or fixture.Checks the check.
    */
   private static boolean checkMulti(Path dir) throws Exception {
     java.util.List<Path> files;
@@ -74,12 +74,7 @@ public final class TranslatorCheck {
       dexes.add(d);
     }
     ClassLoader parent = TranslatorCheck.class.getClassLoader();
-    Hierarchy all = (cls, name, desc) -> {
-      int[] at = index.get(cls);
-      if (at == null) return null;
-      DexFile d = dexes.get(at[0]);
-      return new Hierarchy.Shape(d.superclassOf(at[1]), d.interfacesOf(at[1]), d.declaresMethod(at[1], name, desc));
-    };
+    Hierarchy all = Hierarchy.of(dexes);
     ClassLoader loader = new ClassLoader(parent) {
       @Override
       protected Class<?> findClass(String name) throws ClassNotFoundException {
@@ -98,7 +93,8 @@ public final class TranslatorCheck {
         return defineClass(name, b, 0, b.length);
       }
     };
-    String failures = (String) loader.loadClass("fixture.MultiImpl").getMethod("run").invoke(null);
+    String checks = index.containsKey("fixture/MultiImpl") ? "fixture.MultiImpl" : "fixture.Checks";
+    String failures = (String) loader.loadClass(checks).getMethod("run").invoke(null);
     if (!failures.isEmpty()) {
       System.err.print("translator check failed: " + dir.getFileName() + "\n" + failures);
       return false;
