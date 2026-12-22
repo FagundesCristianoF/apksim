@@ -66,6 +66,13 @@ final class Store {
     /// APKs somebody chose, newest first.
     @ObservationIgnored private var apks: [String] { didSet { save(apks, "apks") } }
 
+    /// What the APKs say, by path, with the name each icon is kept under.
+    @ObservationIgnored private var files: [String: (AppFile, icon: String?)] = [:]
+    /// Each is asked about once, and again when somebody chooses it again.
+    @ObservationIgnored private var asked: Set<String> = []
+    /// Requests in a row for names and icons that failed as a whole.
+    @ObservationIgnored private var unanswered = 0
+
     init(_ backend: Backend?) {
         sort = Self.load("sort") ?? ListOrder()
         savedFilters = Self.load("savedFilters") ?? (Options.demo ? [
@@ -171,6 +178,28 @@ final class Store {
         library.categories = (categories + used.sorted()).map(ManagerCore.Category.init)
         catalog = Catalog(library)
         libraryChanged()
+        readAPKs()
+    }
+
+    /// Asks for the names and icons of the apps that are new here. They have their packages' names until the answer.
+    private func readAPKs() {
+        let new = library.apps.map(\.apk).filter { !asked.contains($0) }
+        guard let backend, !new.isEmpty else { return }
+        asked.formUnion(new)
+        Task {
+            guard let answers = try? await backend.inspect(new) else {
+                // Asked again with the next change, a few times: an apksim from before `inspect` always refuses, and
+                // the packages' names stay.
+                unanswered += 1
+                if unanswered < 3 { asked.subtract(new) }
+                return
+            }
+            unanswered = 0
+            guard !answers.isEmpty else { return }
+            for file in answers { files[file.apk] = (file, file.icon.flatMap(Style.keep)) }
+            index.forgetAll()
+            rebuild(Set())
+        }
     }
 
     private func apps() -> [AppInfo] {
@@ -181,14 +210,17 @@ final class Store {
             found[i.appID] = i
         }
         let named = backend?.apps ?? [], names = Set(named.map(\.id))
-        let files = Set(found.values.map(\.apk))
-        return apks.filter { !files.contains($0) }.map(AppInfo.init(file:)) + named
-            + found.values.filter { !names.contains($0.appID) }.map { AppInfo(package: $0.appID, apk: $0.apk) }
+        func described(_ app: AppInfo) -> AppInfo { files[app.apk].map { app.described(by: $0.0, icon: $0.icon) } ?? app }
+        let used = Set(found.values.map(\.apk))
+        return apks.filter { !used.contains($0) }.map { described(AppInfo(file: $0)) } + named
+            + found.values.filter { !names.contains($0.appID) }.map { described(AppInfo(package: $0.appID, apk: $0.apk)) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// Adds an APK to the apps instances can be made of; answers its id.
     func addAPK(_ path: String) -> String {
+        asked.remove(path)
+        defer { readAPKs() }
         if let known = library.apps.first(where: { $0.apk == path }) { return known.id }
         apks = [path] + apks.filter { $0 != path }.prefix(19)
         rebuild(Set())
