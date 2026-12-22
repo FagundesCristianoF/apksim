@@ -43,7 +43,7 @@ class ProcFilesTest {
   private val context = InstrumentationRegistry.getInstrumentation().targetContext
   private val pid = Process.myPid()
   private val apksim = System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }
-  private val mac = apksim && System.getProperty("os.name").orEmpty().startsWith("Mac")
+  private val mac = apksim && System.getProperties().getProperty("os.name").orEmpty().startsWith("Mac")
 
   /** The fields from the third on (the state), after the name, which may hold spaces and brackets: field N is [N - 3]. */
   private fun fields(stat: String) = stat.substringAfterLast(") ").trim().split(" ")

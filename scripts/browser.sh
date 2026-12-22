@@ -37,7 +37,7 @@ case "${1:-status}" in
       [[ -x "$stage/x/$top/$exe" ]] || fail "the download has no $exe"
       chmod -R go-w "$stage/x/$top"
       # The name its sandboxed processes start under (native/browser.m): a copy on write, no space.
-      [[ "$name" != webview ]] || cp -c "$stage/x/$top/$exe" "$stage/x/$top/kid"
+      [[ "$name" != webview ]] || /bin/cp -c "$stage/x/$top/$exe" "$stage/x/$top/kid"
       rm -rf "$want"  # a half of an engine, without its program
       mv "$stage/x/$top" "$want"
       rm -rf "$stage"
