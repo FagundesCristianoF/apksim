@@ -17,7 +17,13 @@ final class WebViewUpdateService implements IWebViewUpdateService {
 
   @Override public android.os.IBinder asBinder() { return binder; }
   @Override public String getCurrentWebViewPackageName() { return provider.packageName; }
-  @Override public PackageInfo getCurrentWebViewPackage() { return provider; }
+
+  /** With its signer, as WebView's own answer: WebViewFactory compares it with the installed package's. */
+  @Override public PackageInfo getCurrentWebViewPackage() {
+    PackageInfo current = android.webkit.WebView.getCurrentWebViewPackage();
+    return current != null ? current : provider;
+  }
+
   @Override public WebViewProviderResponse waitForAndGetProvider() {
     return new WebViewProviderResponse(getCurrentWebViewPackage(), WebViewProviderResponse.STATUS_SUCCESS);
   }

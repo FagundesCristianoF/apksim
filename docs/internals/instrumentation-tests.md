@@ -572,7 +572,8 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   NameNotFoundException stopped there. Google's provider rather than the AOSP images' `com.android.webview`: the
   comparison AVDs are Google APIs images and the stand-in browser is Chrome; `com.android.webview` is not there, as on
   those images. `WebViewUpdateService` registers the same package with `webviewupdate` for preloaders calling
-  `WebViewFactory.getWebViewContextAndSetProvider`. The library name is metadata for the framework package check.
+  `WebViewFactory.getWebViewContextAndSetProvider`. The library name is metadata for the framework package check,
+  which also compares the signer: the service names it as `WebView.getCurrentWebViewPackage()` does.
   The package is fixed and no Chromium library is loaded: the provider's code is apksim's (browser.md "WebView"), and in
   a test run a page does not load, with `onReceivedError`. `WebViewProviderTest` checks the public package queries and
   that error on both runtimes and exercises the hidden preload method only on apksim.
