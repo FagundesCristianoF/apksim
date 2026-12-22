@@ -53,6 +53,20 @@ import fcntl, json, os, socket, sys, time
 a = sys.argv[1:]
 opt = {a[i]: a[i + 1] for i in range(len(a) - 1) if a[i].startswith("--")}
 state, does = os.environ["APKSIM_HOME"], os.environ.get("APKSIM_OWNER", "")
+if a[:1] == ["devices"]:
+    if os.path.exists(os.path.join(state, "old")):
+        print("unknown option devices", file=sys.stderr); sys.exit(2)
+    with open(os.path.join(state, "asked"), "a") as f: f.write(json.dumps(a) + "\n")
+    # As the catalogue does, `device` leaves out the model code when it is the usual one.
+    usual = "Pixel 8 Pro" if not os.path.exists(os.path.join(state, "newer")) else "Pixel 8 Pro (2)"
+    model = lambda m: {"models": ["Pixel 8 Pro", "Pixel 8 Pro (2)"], "fields": [{"key": "ro.product.brand", "value": "google"}, {"key": "ro.product.model", "value": m}]}
+    known = {"google/husky": model(usual), "husky": model(usual), "acme/several": {"device": "acme/several", "models": ["A1", "A2"], "fields": [{"key": "ro.product.model", "value": None}]},
+             "acme/unlisted": {"device": "acme/unlisted", "models": [], "fields": [{"key": "ro.product.model", "value": "A1"}]},
+             **{f"google/husky/{m}": {**model(m), "device": "google/husky" + ("" if m == usual else "/" + m)} for m in ("Pixel 8 Pro", "Pixel 8 Pro (2)")},
+             "acme/tv": {"runnable": False, "reason": "a TV: --device tv is apksim's own"}, "acme/new": {"format": 2}, "acme/bad": {"device": "--x"}}
+    if a[2] not in known:
+        print(f"apksim devices: no device is called {a[2]}: apksim devices search {a[2]}", file=sys.stderr); sys.exit(1)
+    print(json.dumps({"format": 1, "device": "google/husky", "runnable": True, "reason": None, **known[a[2]]})); sys.exit(0)
 with open(os.path.join(state, "launches"), "a") as f:
     f.write(json.dumps({"args": a, "env": sorted(k for k in os.environ if k.startswith("APKSIM_")), "profile": os.environ.get("APKSIM_DEVICE_PROFILE"), "cwd": os.getcwd()}) + "\n")
 if "refuses" in does:
@@ -193,6 +207,8 @@ def stand_in(tmp):
           and (home / r["id"] / "instance.json").stat().st_mode & 0o77 == 0 for r in before))
     count = len(t.rows())
     refused([{"apk": apk}, {"apk": apk, "device": "nokia"}], "an unknown device, and the good one before it")
+    for name in ("acme/", "/x", "-x/y", "a/b\nc", "a/" + "b" * 200, "acme/bad", "acme/new", 7, ["phone"]):
+        refused({"apk": apk, "device": name}, f"the device {str(name)[:20]!r}")
     refused([{"apk": apk}] * 201, "201 at once")
     refused([], "none")
     refused({"apk": apk, "identity": {"serial": "A1"}}, "an identity from outside")
@@ -206,6 +222,41 @@ def stand_in(tmp):
     r = t.create({"apk": apk, "proxy": {"scheme": "socks5", "host": "h", "port": 1, "secret": "hunter2"}})
     check("and does not repeat it", "hunter2" not in r, r)
     check("a refusal creates nothing", len(t.rows()) == count and len(os.listdir(home)) == count)
+
+    # Real devices, as `apksim devices show` names them.
+    says = lambda name: (lambda e: e if isinstance(e, str) else e[0]["device"])(t.create({"apk": apk, "device": name}))
+    check("one the catalogue lacks is refused in its own words", "apksim devices: no device is called acme/none: " in says("acme/none"), says("acme/none"))
+    check("and one apksim cannot run, with the reason", "a TV: --device tv is apksim's own" in says("acme/tv"), says("acme/tv"))
+    asked = lambda: [json.loads(l) for l in (state / "asked").read_text().splitlines()]
+    count = len(asked())
+    many = t.create([{"apk": apk, "device": d} for d in ("husky", "google/husky/Pixel 8 Pro (2)", "husky", "phone", "1080x2340@2.6", "acme/several", "acme/unlisted")])
+    check("the others are saved in the catalogue's spelling, with the model code", isinstance(many, list) and [r["device"] for r in many]
+          == ["google/husky/Pixel 8 Pro", "google/husky/Pixel 8 Pro (2)", "google/husky/Pixel 8 Pro", "phone", "1080x2340@2.6",
+              "acme/several", "acme/unlisted"], many)
+    check("each is asked for once, as one argument", sorted(asked()[count:]) == [["devices", "show", d, "--json"]
+          for d in ("acme/several", "acme/unlisted", "google/husky/Pixel 8 Pro (2)", "husky")], asked()[count:])
+    (state / "newer").write_text("")
+    many += t.create({"apk": apk, "device": "husky"})
+    check("a catalogue with another usual model gives new ones that", many[-1]["device"] == "google/husky/Pixel 8 Pro (2)", many[-1])
+    older = home / many[3]["id"] / "instance.json"  # as `create` saved it before it kept the model code
+    older.write_text(json.dumps({**json.loads(older.read_text()), "device": "google/husky"}))
+    before_start = older.read_bytes()
+    count, real = len(asked()), many[0]["id"]
+    (state / "old").write_text("")
+    check("an apksim without the catalogue does not know them", "unknown device 'google/husky'" in says("google/husky"), says("google/husky"))
+    check("but opens one saved with it, as the same device", t.run("start", real, "--headless").returncode == 0
+          and until(lambda: t.state(real) == "running") and len(asked()) == count)
+    (state / "old").unlink()
+    r = t.run("start", many[3]["id"], "--headless")
+    until(lambda: t.state(many[3]["id"]) == "running")
+    started = lambda i: next(l["args"][l["args"].index("--device") + 1] for l in map(json.loads, (state / "launches").read_text().splitlines()) if i in l["args"])
+    check("with its own model code still, as one argument", started(real) == "google/husky/Pixel 8 Pro", started(real))
+    check("one saved without a code opens as it is, and its file stays", r.returncode == 0 and started(many[3]["id"]) == "google/husky"
+          and older.read_bytes() == before_start, r.stderr)
+    (state / "newer").unlink()
+    t.run("stop", real, many[3]["id"])
+    t.run("delete", *(r["id"] for r in many), "--yes")
+    (state / "launches").unlink()
 
     # Labels.
     a, b, c = (r["id"] for r in before)
@@ -386,6 +437,7 @@ def stand_in(tmp):
     for what, change in (("another's id", {"id": a}), ("another's slot", {"slot": b}), ("a path for a slot", {"slot": "../../.."}),
                          ("a path for a package", {"app": {"package": "../p.app", "apk": apk}}), ("another schema", {"schema": 2}),
                          ("a field too many", {"x": 1}), ("a date for its creation time", {"created": "today"}), ("a device it does not know", {"device": "--no-sandbox"}),
+                         ("an option in the form of a device", {"device": "--x/y"}), ("a device of two lines", {"device": "a/b\nc"}),
                          ("an option for a serial", {"identity": {"serial": "--x", "androidID": "0" * 16, "locale": None, "timezone": None}})):
         (home / h / "instance.json").write_text(json.dumps({**json.loads(good), **change}))
         check(f"instance.json with {what} is broken, and nothing is done with it", t.state(h) == "broken"
