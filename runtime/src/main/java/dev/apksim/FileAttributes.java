@@ -139,7 +139,7 @@ final class FileAttributes {
     Path p = Path.of(path);
     if (!Files.exists(p)) throw new ErrnoException("listxattr", missing(p));
     if (!Files.isRegularFile(p) && !Files.isDirectory(p)) return new String[0];
-    return names("listxattr", view(p)).stream().filter(n -> !n.startsWith(APKSIMS)).map(n -> USER + n).toArray(String[]::new);
+    return names("listxattr", view("listxattr", p)).stream().filter(n -> !n.startsWith(APKSIMS)).map(n -> USER + n).toArray(String[]::new);
   }
 
   /** The file's attributes, for an attribute the app may have there: the kernel's checks before it asks the file system. */
@@ -165,11 +165,13 @@ final class FileAttributes {
       refused = OsConstants.EACCES;
     }
     if (refused != 0) throw new ErrnoException(call, refused);
-    return view(p);
+    return view(call, p);
   }
 
-  private static UserDefinedFileAttributeView view(Path p) {
-    return Files.getFileAttributeView(p, UserDefinedFileAttributeView.class);
+  private static UserDefinedFileAttributeView view(String call, Path p) throws ErrnoException {
+    UserDefinedFileAttributeView view = Files.getFileAttributeView(p, UserDefinedFileAttributeView.class);
+    if (view == null) throw new ErrnoException(call, OsConstants.EOPNOTSUPP);
+    return view;
   }
 
   /** The owner's bit too: the Linux image's process may be root, which the kernel lets do anything. */

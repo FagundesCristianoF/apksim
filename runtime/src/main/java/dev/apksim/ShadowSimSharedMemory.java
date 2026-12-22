@@ -24,6 +24,11 @@ public class ShadowSimSharedMemory extends ShadowSharedMemory {
   /** What each memory's maps may do where that is not all, by its descriptor's number, which a Parcel's copy has too. */
   private static final Map<Integer, Integer> allowed = new ConcurrentHashMap<>();
 
+  /** Between tests (SimTestEnvironment.resetState). */
+  static void resetAllowed() {
+    allowed.clear();
+  }
+
   @RealObject private SharedMemory memory;
 
   @Implementation

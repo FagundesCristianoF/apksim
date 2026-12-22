@@ -190,13 +190,18 @@ class FrameworkNativesTest {
   @Test
   fun fchmodAppliesTheMode() {
     val file = File.createTempFile("mode", null, context.cacheDir)
-    RandomAccessFile(file, "rw").use { open ->
-      Os.fchmod(open.fd, 0b100_000_000)  // 0400
-      assertFalse("0400 can be written", file.canWrite())
-      Os.fchmod(open.fd, 0b110_000_000)
-      assertTrue("0600 cannot be written", file.canWrite())
+    try {
+      // Owner bits only: file.canWrite() stays true as root in a container, and group/other stay what the host gave.
+      fun owner() = Files.getPosixFilePermissions(file.toPath()).map { it.name }.filter { it.startsWith("OWNER_") }.toSet()
+      RandomAccessFile(file, "rw").use { open ->
+        Os.fchmod(open.fd, 0b100_000_000)  // 0400
+        assertEquals(setOf("OWNER_READ"), owner())
+        Os.fchmod(open.fd, 0b110_000_000)  // 0600
+        assertEquals(setOf("OWNER_READ", "OWNER_WRITE"), owner())
+      }
+    } finally {
+      file.delete()
     }
-    file.delete()
     errno("fchmod of a closed file", OsConstants.EBADF) { Os.fchmod(FileDescriptor(), 0b110_000_000) }
   }
 
