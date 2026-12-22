@@ -583,6 +583,164 @@ class DexLoadingTest {
     }
   }
 
+  // ---- A loader of the app's own in the place of the one it was started with (apps that unpack their code themselves)
+
+  /** Code asks a class of the app's for its loader as often as the Context, and takes them for one. */
+  @Test
+  fun theAppsClassesSayTheAppsLoader() {
+    assertSame(appLoader, MainActivity::class.java.classLoader)
+    assertSame(appLoader, Array<MainActivity>::class.java.classLoader)
+    assertTrue("${MainActivity::class.java.classLoader}", MainActivity::class.java.classLoader is PathClassLoader)
+    assertNotNull(field(MainActivity::class.java.classLoader!!, "pathList").get(appLoader))
+    assertSame(MainActivity::class.java, Class.forName(MainActivity::class.java.name, false, host))
+    assertNull(Int::class.javaPrimitiveType!!.classLoader)
+    assertNotSame(appLoader, android.app.Activity::class.java.classLoader)
+  }
+
+  internal interface NotPublic {
+    fun said(): String
+  }
+
+  @Test
+  fun aProxyInTheAppsLoader() {
+    // An interface that is not public has to be of the loader its proxy is made in.
+    val answer = java.lang.reflect.InvocationHandler { _, _, _ -> "proxied" }
+    val proxy = java.lang.reflect.Proxy.newProxyInstance(host, arrayOf(NotPublic::class.java, Runnable::class.java), answer)
+    assertEquals("proxied", (proxy as NotPublic).said())
+    assertSame(appLoader, proxy.javaClass.classLoader)
+  }
+
+  /** What an app's own loader takes from the plugin's file, for the app's loader. */
+  @Suppress("DEPRECATION")
+  private inner class Above(parent: ClassLoader) : ClassLoader(parent) {
+    private val file = DexFile(pluginApk())
+
+    override fun loadClass(name: String, resolve: Boolean): Class<*> =
+      (if (name.startsWith(BESIDE)) file.loadClass(name, appLoader) else null) ?: super.loadClass(name, resolve)
+  }
+
+  /** A loader that locks the class it loads and not itself. */
+  private class LockingClasses(parent: ClassLoader) : ClassLoader(parent) {
+    companion object {
+      @JvmField val registered = registerAsParallelCapable()
+    }
+  }
+
+  /** Its parent, which the loader below asks while it has the class locked: the first to ask for [HELD] waits here for a second thread. */
+  private class Waiting(parent: ClassLoader, private val second: Thread) : ClassLoader(parent) {
+    val inside = java.util.concurrent.CountDownLatch(1)
+
+    override fun loadClass(name: String, resolve: Boolean): Class<*> {
+      if (name == HELD && Thread.currentThread() !== second) {
+        inside.countDown()
+        val until = System.nanoTime() + 5_000_000_000
+        while (second.state != Thread.State.BLOCKED && second.isAlive && System.nanoTime() < until) Thread.sleep(1)
+      }
+      return super.loadClass(name, resolve)
+    }
+  }
+
+  private fun <T> below(block: (Above) -> T): T = below(::Above, block)
+
+  private fun <L : ClassLoader, T> below(make: (ClassLoader) -> L, block: (L) -> T): T {
+    val parent = ClassLoader::class.java.getDeclaredField("parent").apply { isAccessible = true }
+    val before = parent.get(appLoader) as ClassLoader
+    assertSame(before, appLoader.parent)
+    val above = make(before)
+    parent.set(appLoader, above)
+    try {
+      assertSame(above, appLoader.parent)
+      return block(above)
+    } finally {
+      parent.set(appLoader, before)
+    }
+  }
+
+  @Test(timeout = 30_000)
+  fun aLoaderPutAboveTheAppsIsAsked() {
+    assertThrows(ClassNotFoundException::class.java) { Class.forName(BESIDE) }
+    below { above ->
+      // By the app's code, which names no loader, by the Context's loader, and by the code of a class so found.
+      assertEquals("plugin", Class.forName("${BESIDE}ByName").getMethod("who").invoke(null))
+      val beside = appLoader.loadClass(BESIDE)
+      assertSame(appLoader, beside.classLoader)
+      assertSame(beside, Class.forName(BESIDE))
+      assertSame(beside, above.loadClass(BESIDE))
+      @Suppress("UNCHECKED_CAST")
+      assertEquals("beside+helper", (beside.getDeclaredConstructor().newInstance() as Callable<String>).call())
+      assertThrows(ClassNotFoundException::class.java) { Class.forName("${BESIDE}Missing") }
+      assertThrows(ClassNotFoundException::class.java) { appLoader.loadClass("dev.apksim.plugin.Missing") }
+      assertSame("the app's own", MainActivity::class.java, appLoader.loadClass(MainActivity::class.java.name))
+    }
+  }
+
+  @Test(timeout = 30_000)
+  fun aLoaderPutAboveTheAppsIsAskedByManyThreads() {
+    below { above ->
+      val ready = java.util.concurrent.CyclicBarrier(8)
+      val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+      try {
+        val found = (0 until 8).map { i ->
+          pool.submit(Callable {
+            ready.await()
+            when (i % 3) {
+              0 -> Class.forName("${BESIDE}Raced")
+              1 -> appLoader.loadClass("${BESIDE}Raced")
+              else -> above.loadClass("${BESIDE}Raced")
+            }
+          })
+        }.map { it.get() }
+        assertEquals("one class", 1, found.toSet().size)
+      } finally {
+        pool.shutdownNow()
+      }
+    }
+  }
+
+  @Test(timeout = 30_000)
+  fun aLoaderWithLocksOfItsOwnAboveTheApps() {
+    // One thread in that loader on its way to the app's, one in the app's on its way to that loader, for one class.
+    assertTrue(LockingClasses.registered)
+    var missing = false
+    lateinit var between: Waiting
+    val second = Thread {
+      between.inside.await()
+      missing = runCatching { Class.forName(HELD) }.exceptionOrNull() is ClassNotFoundException
+    }.apply { isDaemon = true }
+    below({ LockingClasses(Waiting(it, second).also { made -> between = made }) }) { above ->
+      second.start()
+      assertThrows(ClassNotFoundException::class.java) { above.loadClass(HELD) }
+      second.join()
+      assertTrue(missing)
+    }
+  }
+
+  @Test
+  @Suppress("DEPRECATION")
+  fun aFileOpenOnlyToBeListedIsNotKept() {
+    below { above ->
+      assertThrows(ClassNotFoundException::class.java) { Class.forName("${BESIDE}Missing") }
+      // The names in this class are looked for in the files that are open, and not found in this one.
+      val listed = DexFile(pluginApk("listed.apk"))
+      assertEquals("[plugin]", above.loadClass("${BESIDE}Listed").getMethod("who").invoke(null))
+      listed.close()
+      assertNull(field(listed, "mInternalCookie").get(listed))
+    }
+  }
+
+  @Test
+  fun aLoaderPutAmongTheAppsLibrariesIsAsked() {
+    assumeTrue("hidden API", Build.FINGERPRINT == "robolectric")
+    val after = field(appLoader, "sharedLibraryLoadersAfter")
+    val before = after.get(appLoader)
+    after.set(appLoader, arrayOf<ClassLoader>(Above(ClassLoader.getSystemClassLoader())))
+    try {
+      assertEquals("plugin", Class.forName("${BESIDE}Library").getMethod("who").invoke(null))
+    } finally {
+      after.set(appLoader, before)
+    }
+  }
+
   // ---- Native libraries on a loader's path
 
   /** The plugin APK's libraries for this machine in a folder, as a plugin framework unpacks them. */
@@ -786,6 +944,7 @@ class DexLoadingTest {
 
   private companion object {
     const val GREETER = "dev.apksim.plugin.Greeter"
+    const val HELD = "dev.apksim.plugin.patch.NoSuchClass"
     const val WHICH = "dev.apksim.plugin.Which"
     const val FAIL_INIT = "dev.apksim.plugin.FailInit"
     const val PING = "dev.apksim.plugin.Ping"
@@ -795,6 +954,7 @@ class DexLoadingTest {
     /** This machine's, as the APK's lib/ folders name it. */
     val ABI = if (System.getProperty("os.arch") == "aarch64") "arm64-v8a" else "x86_64"
     const val ADDED = "dev.apksim.plugin.patch.Added"
+    const val BESIDE = "dev.apksim.plugin.patch.Beside"
     const val BY_NAME = "dev.apksim.plugin.patch.ByName"
     const val KEPT = "dev.apksim.plugin.patch.Kept"
     const val REPLACED = "dev.apksim.plugin.patch.Replaced"
