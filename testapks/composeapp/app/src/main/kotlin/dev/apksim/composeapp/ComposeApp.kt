@@ -27,6 +27,11 @@ open class ComposeApp : Application() {
   /** Singletons of the app's, made when first asked for and kept as long as the process (ApplicationCallbacksTest). */
   val held = HashMap<String, Any>()
 
+  init {
+    // Before the system knows an Application: refused too, and it must not start a second one (DeviceIdentityTest).
+    serialAtConstruction = try { Build.getSerial() } catch (e: SecurityException) { "refused" }
+  }
+
   /**
    * With `--jvm -Ddev.apksim.testapp.crash_in_attach=true` (apksim only: a device has no such property), throws here,
    * before onCreate: apksim must crash as a device does, FATAL EXCEPTION and the process ended (issue 104).
@@ -54,7 +59,7 @@ open class ComposeApp : Application() {
     peerAtCreate = try { packageManager.getPackageInfo("dev.apksim.peer", 0); true } catch (e: Exception) { false }
     vibrateAtCreate = checkSelfPermission(Manifest.permission.VIBRATE)
     providerBeforeCreate = StartupProvider.created
-    // A device or emulator refuses an app without privileged access (SecurityException); apksim answers.
+    // An app without privileged access is refused (SecurityException).
     serialAtCreate = try { Build.getSerial() } catch (e: SecurityException) { null }
     cameraAnyAtCreate = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
     modelAtCreate = Build.MODEL
@@ -200,6 +205,7 @@ open class ComposeApp : Application() {
     @Volatile var androidIdAtCreate: String? = null
     @Volatile var vibrateAtCreate: Int? = null
     @Volatile var providerBeforeCreate = false
+    @Volatile var serialAtConstruction: String? = null
     @Volatile var serialAtCreate: String? = null
     @Volatile var cameraAnyAtCreate: Boolean? = null
     @Volatile var modelAtCreate: String? = null
