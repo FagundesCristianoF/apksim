@@ -19,7 +19,6 @@ build.SOC_MODEL	all	unknown	(b) Build field is `unknown`: not set by Robolectric
 build.TAGS	all	robolectric	(b) by design: Robolectric's Build values, and FINGERPRINT stays `robolectric` in test runs (Compose keys on it); `--build FIELD=VALUE` changes the others
 build.TYPE	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
 build.USER	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
-build.serial	all	ok	(b) Build.getSerial() answers without the READ_PRIVILEGED_PHONE_STATE check a device makes (SecurityException there); apksim gives a generated serial
 build.version.INCREMENTAL	all	unknown	(b) Build field is `unknown`: not set by Robolectric; `--build FIELD=VALUE`
 codec.hevc.decoder	all	false	linux: (a) HEVC decoder is not simulated on Linux (macOS lists it via VideoToolbox) (#958)
 codec.vp9.decoder	all	false	linux: (a) VP9 decoder is not simulated on Linux (macOS lists it via VideoToolbox) (#958)
@@ -109,7 +108,6 @@ settings.secure.bluetooth_name	all	null	(b) a device throws SecurityException fo
 static.ActivityManager.isLowMemoryKillReportSupported	all	false	(b) no low-memory kill reports
 static.Build.getFingerprintedPartitions	all	empty	(b) Build fields Robolectric does not set (radio version, partitions)
 static.Build.getRadioVersion	all	null	(b) Build fields Robolectric does not set (radio version, partitions)
-static.Build.getSerial	all	non-empty	(b) Build.getSerial() answers without the READ_PRIVILEGED_PHONE_STATE check a device makes (SecurityException there); apksim gives a generated serial
 static.Debug.getBinderDeathObjectCount	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getBinderLocalObjectCount	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
 static.Debug.getBinderProxyObjectCount	all	0	(b) ART and native-heap statistics are 0 or empty (an app's memory report shows 0)
