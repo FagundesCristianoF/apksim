@@ -6,6 +6,8 @@ import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
+import javax.microedition.khronos.opengles.GL11;
+import javax.microedition.khronos.opengles.GL11ExtensionPack;
 
 /** A GLSurfaceView that draws all the time, is paused and resumed as an activity does, and then removed. */
 public class GlActivity extends Activity implements GLSurfaceView.Renderer {
@@ -18,16 +20,42 @@ public class GlActivity extends Activity implements GLSurfaceView.Renderer {
   protected void onCreate(Bundle state) {
     super.onCreate(state);
     view = new GLSurfaceView(this);
-    view.setEGLContextClientVersion(2);
+    if (version() != 1) view.setEGLContextClientVersion(version());
     view.setRenderer(this);
     setContentView(view);
     Say.line("GLSurfaceView made");
   }
 
+  /** The OpenGL ES version asked for: 1 is what a GLSurfaceView asks for when it is told none. */
+  int version() {
+    return 2;
+  }
+
   @Override
   public void onSurfaceCreated(GL10 gl, EGLConfig config) {
     Say.line("onSurfaceCreated on " + (Thread.currentThread() == getMainLooper().getThread() ? "the main thread" : "a GL thread"));
-    android.util.Log.i("replacedversion", String.valueOf(GLES20.glGetString(GLES20.GL_VERSION)));
+    String version = GLES20.glGetString(GLES20.GL_VERSION);
+    android.util.Log.i("replacedversion", String.valueOf(version));
+    // An OpenGL ES 1 renderer's calls, on the argument it is given (null once, which ended the app).
+    gl.glEnable(GL10.GL_TEXTURE_2D);
+    gl.glMatrixMode(GL10.GL_PROJECTION);
+    gl.glLoadIdentity();
+    android.opengl.GLU.gluPerspective(gl, 45f, 1f, 0.1f, 100f);
+    gl.glDrawArrays(GL10.GL_TRIANGLES, 0, 3);
+    Say.line("its GL10 has GL11 " + (gl instanceof GL11 && gl instanceof GL11ExtensionPack)
+        + ", the same version " + java.util.Objects.equals(version, gl.glGetString(GL10.GL_VERSION))
+        + ", no error " + (gl.glGetError() == GL10.GL_NO_ERROR));
+    android.util.Log.i("replacedtexture", String.valueOf(((GL11) gl).glIsEnabled(GL10.GL_TEXTURE_2D)));
+    boolean named = true;
+    for (int name : new int[] {GLES20.GL_VENDOR, GLES20.GL_RENDERER, GLES20.GL_VERSION, GLES20.GL_EXTENSIONS,
+        GLES20.GL_SHADING_LANGUAGE_VERSION}) {
+      // ES 1 has no shading language.
+      named &= GLES20.glGetString(name) != null || name == GLES20.GL_SHADING_LANGUAGE_VERSION && version() == 1;
+    }
+    Say.line("every glGetString answers " + named);
+    int shader = GLES20.glCreateShader(GLES20.GL_VERTEX_SHADER);
+    Say.line("no log is null " + (GLES20.glGetShaderInfoLog(shader) != null && GLES20.glGetShaderSource(shader) != null
+        && GLES20.glGetProgramInfoLog(GLES20.glCreateProgram()) != null));
   }
 
   @Override
@@ -41,6 +69,13 @@ public class GlActivity extends Activity implements GLSurfaceView.Renderer {
     GLES20.glClearColor(0f, 1f, 0f, 1f);
     GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
     frames++;
+    if (frames == 1 && !resumedOnce && !GLES20.glGetString(GLES20.GL_VERSION).contains("stub")) {  // a real GL: read it back
+      gl.glClearColor(1f, 0f, 0f, 1f);
+      gl.glClear(GL10.GL_COLOR_BUFFER_BIT);
+      java.nio.ByteBuffer pixel = java.nio.ByteBuffer.allocateDirect(4);
+      gl.glReadPixels(0, 0, 1, 1, GL10.GL_RGBA, GL10.GL_UNSIGNED_BYTE, pixel);
+      android.util.Log.i("replacedpixel", (pixel.get(0) & 255) + "," + (pixel.get(1) & 255));
+    }
     if (frames == 1) first = System.nanoTime();  // real time: an instance's SystemClock moves with its main loop
     if (frames != 61) return;
     long ms = (System.nanoTime() - first) / 1_000_000;

@@ -501,6 +501,7 @@ public class SimRunner extends RobolectricTestRunner {
         com.google.android.wearable.compat.WearableActivityController.reset();
       }
       if (isLoaded(loader, "dev.apksim.FusedLocationPilot")) resetExperimentalPilot("dev.apksim.FusedLocationPilot");
+      if (isLoaded(loader, "dev.apksim.GoogleSignInPilot")) resetExperimentalPilot("dev.apksim.GoogleSignInPilot");
       if (mediaCodecInstalled) {
         mediaCodecInstalled = false;
         dev.apksim.video.ShadowSimMediaCodec.resetInstalled();
