@@ -402,7 +402,8 @@ final class AdbShell {
         return 0;
       }
       case "uname" -> {
-        print(args.contains("-a") ? "Linux localhost " + KERNEL_VERSION + "-apksim #1 SMP PREEMPT " + System.getProperty("os.arch") + " Toybox\n"
+        print(args.contains("-a") ? "Linux localhost " + DeviceProfile.kernel() + " #1 SMP PREEMPT " + System.getProperty("os.arch") + " Toybox\n"
+            : args.contains("-r") ? DeviceProfile.kernel() + "\n"
             : args.contains("-m") ? (HostOs.apkAbi().equals("x86_64") ? "x86_64" : "aarch64") + "\n" : "Linux\n");
         return 0;
       }
@@ -601,8 +602,8 @@ final class AdbShell {
     p.put("ro.product.manufacturer", "apksim");
     p.put("ro.product.brand", "apksim");
     p.put("ro.product.name", "apksim");
-    p.put("ro.product.model", "apksim_" + d.name());
-    p.put("ro.product.device", "apksim_" + d.name());
+    p.put("ro.product.model", "apksim_" + d.token());
+    p.put("ro.product.device", "apksim_" + d.token());
     p.put("ro.hardware", "apksim");
     p.put("ro.product.cpu.abi", HostOs.apkAbi());
     p.put("ro.product.cpu.abilist", HostOs.apkAbi());
@@ -618,7 +619,13 @@ final class AdbShell {
     p.put("ro.build.type", "userdebug");
     p.put("ro.build.tags", "test-keys");
     p.put("ro.build.display.id", "apksim");
-    p.put("ro.build.fingerprint", "apksim/apksim/apksim_" + d.name() + ":REL/apksim/1:userdebug/test-keys");
+    p.put("ro.build.fingerprint", "apksim/apksim/apksim_" + d.token() + ":REL/apksim/1:userdebug/test-keys");
+    // A named device's identity and --build's, as the app reads them; what nobody published is not there.
+    DeviceIdentity.properties().forEach((k, v) -> {
+      if (v.isEmpty()) p.remove(k);
+      else p.put(k, v);
+    });
+    p.put("ro.sf.lcd_density", String.valueOf(Math.round(d.density() * 160)));  // the screen's now (`device`, a fold)
     p.put("apksim.package", String.valueOf(System.getProperty("apksim.package")));
     // An instance started as an AVD (`apksim avd`): its name where an emulator reports it, for tools that read the
     // property rather than the console, and the two by which Android Studio takes a device for a local emulator: a

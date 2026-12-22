@@ -33,15 +33,21 @@ open class ComposeApp : Application() {
    */
   override fun attachBaseContext(base: android.content.Context) {
     super.attachBaseContext(base)
+    DeviceProbe.setBeforeAsking()  // first: a read of its switch would be the first question
     brightnessAtAttach = try { Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) } catch (e: Settings.SettingNotFoundException) { null }
     statAtAttach = readProc("stat")
     abisAtAttach = Build.SUPPORTED_ABIS.toList()
+    if (System.getProperty(DeviceProbe.ASKED).toBoolean()) DeviceProbe.log("attach", base)
     if (System.getProperty(CRASH_IN_ATTACH).toBoolean()) throw IllegalStateException("thrown in attachBaseContext")
   }
 
   @SuppressLint("HardwareIds", "MissingPermission")
   override fun onCreate() {
     super.onCreate()
+    if (System.getProperty(DeviceProbe.ASKED).toBoolean()) {
+      DeviceProbe.log("create", this)
+      DeviceProbe.logFirstActivity(this)
+    }
     networkAtStart = GreetingClient.connectivity(getSystemService(ConnectivityManager::class.java))
     androidIdAtCreate = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
     // Another app of the device is installed before this one's first line, as on a device (apksim's --peer).

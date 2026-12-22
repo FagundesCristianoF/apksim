@@ -5,6 +5,9 @@ import android.hardware.display.DisplayManagerGlobal;
 import android.hardware.display.HdrConversionMode;
 import android.view.Display;
 import android.view.DisplayInfo;
+import dev.apksim.DeviceProfile;
+import dev.apksim.DisplayPixels;
+import org.robolectric.android.Bootstrap;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 
@@ -50,12 +53,17 @@ public class ShadowSimDisplayManagerGlobal extends ShadowDisplayManagerGlobal {
 
   @Override
   int addDisplay(DisplayInfo info) {
-    if (getNextDisplayId() == Display.DEFAULT_DISPLAY) {
+    boolean screen = getNextDisplayId() == Display.DEFAULT_DISPLAY;
+    if (screen) {
       // Once: changeDisplay keeps both, so flags a test sets (or takes away) stay.
       if (info.type == Display.TYPE_UNKNOWN) info.type = Display.TYPE_INTERNAL;
       info.flags |= Display.FLAG_SECURE | Display.FLAG_SUPPORTS_PROTECTED_BUFFERS | Display.FLAG_TRUSTED;
+      // The Application's first Resources copy these two.
+      int[] size = DisplayPixels.launching(Bootstrap.getConfiguration(), Bootstrap.getDisplayMetrics());
+      if (size != null) size(info, size[0], size[1]);
+      DeviceProfile.panel(Bootstrap.getDisplayMetrics());
     }
-    complete(info);
+    complete(info, screen);
     return super.addDisplay(info);
   }
 
@@ -63,7 +71,7 @@ public class ShadowSimDisplayManagerGlobal extends ShadowDisplayManagerGlobal {
   void changeDisplay(int displayId, DisplayInfo info) {
     if (info != null) {
       if (pixels != null && displayId == Display.DEFAULT_DISPLAY) size(info, pixels[0], pixels[1]);
-      complete(info);
+      complete(info, displayId == Display.DEFAULT_DISPLAY);
     }
     super.changeDisplay(displayId, info);
   }
@@ -85,7 +93,8 @@ public class ShadowSimDisplayManagerGlobal extends ShadowDisplayManagerGlobal {
     info.logicalHeight = height;
   }
 
-  private static void complete(DisplayInfo info) {
+  private static void complete(DisplayInfo info, boolean screen) {
+    if (screen) panel(info);
     Display.Mode[] modes = info.supportedModes;
     if (modes != null && modes.length > 0) {
       Display.Mode m = modes[0];
@@ -102,6 +111,18 @@ public class ShadowSimDisplayManagerGlobal extends ShadowDisplayManagerGlobal {
     }
     if (info.appVsyncOffsetNanos == 0) info.appVsyncOffsetNanos = 1_000_000;
     if (info.presentationDeadlineNanos == 0) info.presentationDeadlineNanos = 16_666_666;  // a frame at the mode's 60 Hz
+  }
+
+  /** A named device's own panel (DeviceProfile): its refresh rate and its pixels per inch, not the density's round number. */
+  private static void panel(DisplayInfo info) {
+    double ppi = DeviceProfile.ppi();
+    if (ppi > 0) info.physicalXDpi = info.physicalYDpi = (float) ppi;
+    Display.Mode[] modes = info.supportedModes;
+    if (modes == null || modes.length != 1 || modes[0].getModeId() != 0) return;
+    float hz = DeviceProfile.refreshRate(modes[0].getRefreshRate());
+    if (hz == modes[0].getRefreshRate()) return;
+    info.supportedModes = new Display.Mode[] {new Display.Mode(0, modes[0].getPhysicalWidth(), modes[0].getPhysicalHeight(), hz)};
+    if (info.presentationDeadlineNanos == 0) info.presentationDeadlineNanos = (long) (1e9 / hz);
   }
 
   private static boolean has(Display.Mode[] modes, int id) {

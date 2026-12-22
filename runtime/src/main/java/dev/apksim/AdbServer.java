@@ -396,11 +396,17 @@ final class AdbServer {
       s.out.write(new byte[] {3, 1, 0, 0, 0, (byte) status});
     }
 
+    /** adb shows it in `devices -l`: one that is not known, or has the banner's own separators, stays apksim's. */
+    private static String named(String property, String otherwise) {
+      String v = DeviceIdentity.product(property);  // a named device's, or --build's: as getprop
+      return v == null || v.isEmpty() || v.indexOf(';') >= 0 || v.indexOf('=') >= 0 ? otherwise : v;
+    }
+
     private String banner() {
-      String device = System.getProperty("apksim.device", "phone");
+      String device = "apksim_" + Device.token(System.getProperty("apksim.device", "phone"));
       // fixed_push_mkdir: the device makes a pushed file's folders (otherwise adb runs `mkdir -p` first).
-      return "device::ro.product.name=apksim;ro.product.model=apksim_" + device + ";ro.product.device=apksim_" + device
-          + ";features=fixed_push_mkdir";
+      return "device::ro.product.name=" + named("ro.product.name", "apksim") + ";ro.product.model=" + named("ro.product.model", device)
+          + ";ro.product.device=" + named("ro.product.device", device) + ";features=fixed_push_mkdir";
     }
   }
 
