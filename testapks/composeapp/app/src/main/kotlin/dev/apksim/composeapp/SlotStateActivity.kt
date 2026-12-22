@@ -149,14 +149,14 @@ class SlotStateActivity : ComponentActivity() {
     "missing (${e.message})"
   }
 
-  /** Whether a file open in [dir] is in /proc/self/fd under its name there: "named", or what is wrong. */
+  /** Whether a file open in [dir] is in /proc/self/fd under its name there: "named", "other" (at another path), or what is wrong. */
   private fun openFile(dir: File): String = try {
     val file = File(dir, "apksim-open-file")
     val said = java.io.RandomAccessFile(file, "rw").use {
       val links = File("/proc/self/fd").listFiles().orEmpty().mapNotNull {
         try { android.system.Os.readlink(it.path) } catch (e: android.system.ErrnoException) { null }  // closed since, or not to be told
       }
-      if (file.path in links || file.canonicalPath in links) "named" else "as ${links.find { it.endsWith("/apksim-open-file") }}"
+      if (file.path in links || file.canonicalPath in links) "named" else if (links.any { it.endsWith("/apksim-open-file") }) "other" else "missing"
     }
     file.delete()
     said
