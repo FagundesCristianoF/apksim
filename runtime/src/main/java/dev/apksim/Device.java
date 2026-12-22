@@ -14,6 +14,11 @@ import org.robolectric.android.Bootstrap;
  * touchscreen, a D-pad and UI_MODE_TYPE_TELEVISION; desktop and TV have no status or navigation bar.
  */
 record Device(String name, String kind, int widthDp, int heightDp, float density, int exactWidthPx, int exactHeightPx) {
+  /** Android's densities are whole dpi, and the qualifiers say them so: 1.33 is 213 dpi, which the sizes are worked out with. */
+  Device {
+    density = Math.round(density * 160) / 160f;
+  }
+
   /** A device whose pixels are the dp times the density (0 = derive them). */
   Device(String name, String kind, int widthDp, int heightDp, float density) {
     this(name, kind, widthDp, heightDp, density, 0, 0);
@@ -94,7 +99,7 @@ record Device(String name, String kind, int widthDp, int heightDp, float density
     // WxHpx@Ndpi: pixels and dpi as `wm size` and `wm density` report them (1920x1080px@240dpi).
     java.util.regex.Matcher px = java.util.regex.Pattern.compile("(\\d+)x(\\d+)px@([\\d.]+)dpi").matcher(name);
     if (px.matches()) {
-      float density = Float.parseFloat(px.group(3)) / 160f;
+      float density = Math.round(Float.parseFloat(px.group(3))) / 160f;
       int w = Math.round(Integer.parseInt(px.group(1)) / density);
       int h = Math.round(Integer.parseInt(px.group(2)) / density);
       if (w < 160 || h < 160 || density < 0.75f || density > 4f) throw new IllegalArgumentException("bad size: " + name);
@@ -129,6 +134,21 @@ record Device(String name, String kind, int widthDp, int heightDp, float density
   /** The same kind of device with another display size (the window resized, or `size`). */
   Device withSize(int wDp, int hDp) {
     return new Device(name, kind, wDp, hDp, density);
+  }
+
+  /** The device turned a quarter: its size swapped, in dp and in pixels. */
+  Device turned() {
+    return new Device(name, kind, heightDp, widthDp, density, exactHeightPx, exactWidthPx);
+  }
+
+  /**
+   * This device with a display of about {@code pxW} x {@code pxH}: its own size, either way up, keeps its own pixels,
+   * and any other is whole dp (a dragged window, `size`).
+   */
+  Device sized(int pxW, int pxH) {
+    if (pxW == widthPx() && pxH == heightPx()) return this;
+    if (pxW == heightPx() && pxH == widthPx()) return turned();
+    return withSize(Math.max(160, Math.round(pxW / density)), Math.max(160, Math.round(pxH / density)));
   }
 
   // A WxHpx@Ndpi device keeps the pixels it was given: its dp rounds, and the window must be the display's size.
