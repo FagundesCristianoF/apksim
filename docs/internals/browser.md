@@ -2,10 +2,12 @@
 
 Agent reference notes (AGENTS.md has the index). What an Android phone shows in Chrome (a link that leaves the app, a
 Custom Tab, a sign-in page) opens in a real browser window that belongs to one instance: its cookies, storage and
-proxy are that instance's alone. Before, every instance shared the Mac's default browser.
+proxy are that instance's alone. Before, every instance shared the Mac's default browser. The pages of a `WebView` in the
+app run in a second engine of the instance's own: "WebView" below.
 
-`apksim browser install` downloads the engine once (`scripts/browser.sh`; 202 MB, 378 MB unpacked). Without it links go
-to the Mac's browser as before, with a stderr line that says so. Issues 336 and 436 are the history of sign-ins.
+`apksim browser install` downloads both engines once (`scripts/browser.sh`): the window's 202 MB, 378 MB unpacked, and
+WebView's 106 MB, 206 MB unpacked; `install window` or `install webview` for one. Without the first, links go to the Mac's
+browser as before, with a stderr line that says so. Issues 336 and 436 are the history of sign-ins.
 
 ## The engine, and why
 
@@ -23,11 +25,11 @@ showed; the rest is from documentation and is marked.
 
 WKWebView lost on the proxy: a WebRTC connection past it gives away the address the proxy is there to hide, and nothing in the
 public API turns that off. Chrome for Testing is a whole browser, with its own window and address bar,
-which is what a sign-in page expects. A WebView *inside* an app needs a picture of the page, not a window; it
-is not built here (issue 903), and the plan is `chrome-headless-shell` of the same version: measured at 91 MB and 4
-processes for one instance (979 MB for ten), against 165 to 517 MB for the whole browser.
+which is what a sign-in page expects. A WebView *inside* an app needs a picture of the page, not a window: that is
+`chrome-headless-shell` of the same version, measured on an empty page at 45 MB in 4 processes (467 MB for ten
+instances), against 261 MB in 11 (3.5 GB for ten) for the whole browser without a window.
 
-The version is pinned with its SHA-256 in `scripts/browser-engine.tsv`; `build-native.sh` compiles the folder and
+The versions are pinned with their SHA-256 in `scripts/browser-engine.tsv`; `build-native.sh` compiles the folder and
 program names into the helper. To move to a newer one, change the row, rebuild, and run `scripts/browser-check.sh`.
 Chrome for Testing does not update itself, so an old pin is a browser with known holes: move it with each release.
 
@@ -106,14 +108,137 @@ that runs with `--no-sandbox` can read everything anyway.
 `apksim instance delete ID` the instance's.
 The profiles of a slot deleted in another way stay until a browser starts for that slot name. `.lock` keeps two browsers out of one slot.
 Session cookies outlive the browser's own exit (`--restore-last-session`), as they do in Chrome on a phone that only
-goes to the background. A WebView's cookies are never here, as on Android: its store will be a folder beside `window`.
+goes to the background. A WebView's cookies are never here, as on Android: its store is the folder beside it, `webview`.
 
 The browser starts with the first page and quits 10 s after the last one closes; it ends with the instance.
+
+## WebView
+
+`dev.apksim.web` is the provider behind the framework's own `android.webkit` classes (issues 903, 916): `WebProvider` in
+place of Chromium's `WebViewChromiumFactoryProvider`, one `WebViewImpl` and `WebPage` per view, `WebSurface` for the picture
+and touch, `WebInput` and `WebKeys` for typing, `WebBridge` for `addJavascriptInterface`, `WebServices` for the rest.
+`WebShadows` has the rows that take Robolectric's stand-ins away. `WebEngine` is the slot's one engine process, shared by all
+its views and spoken to in the DevTools protocol over a pipe (`apksim-browser webview`), so no port is open. It starts with the
+first real load or `evaluateJavascript` and ends with the app; an app that only creates WebViews, or warms them up with
+`about:blank`, starts none. Its sandbox is on, as the window's is and for the same reason, and `boxed` around it closes the home
+folder, the state folder and other disks but for its own profile. The app keeps the two callbacks that decide things
+(`shouldOverrideUrlLoading`, `shouldInterceptRequest`) and `file:` addresses, which it reads itself (`Fetch`): the engine cannot.
+
+**No engine** (not installed, Linux, `--no-network`, a test run): the view shows a notice with the reason,
+`onReceivedError` is called and nothing else (no `onPageFinished` for a page that never was), and stderr has the known-gap
+line. When the page's process ends the app hears `onRenderProcessGone`, as on a device.
+
+What had to be found out, each held by `scripts/webview-check.sh`:
+
+- **A load waits for what the page must find** (`WebPage.prepare`, `navigate`). The browser process navigates by itself, so
+  a page could run its scripts before the bridge was in, or crash a renderer still starting. `navigate` sends a
+  command that only the page's process answers, and goes after the answer. `stopLoading` in between drops the load.
+- **A synchronous bridge call is a `prompt()`** the page waits in; the call itself comes by a binding, because the prompt's
+  text is cut at 10,240 characters and a binding's is not (3 MB came whole each way). 0.65 ms a call. The prompt is known by a
+  secret the page's own scripts cannot read.
+- **Input is held while a dialog is open** (`WebPage.input`). Chromium drops keys and mouse events then and answers
+  them as done, so a letter typed while the page was calling the app was lost (about 1 in 80). What crossed with
+  the opening is sent again after it closes; touch and committed text take another way there and are only held.
+- **A script that edits has its turn in the same queue** (`WebPage.inputEverywhere`), and what comes after it waits for every
+  frame's answer. Scripts and input reach the page by two ways: text sent right after a script was there before it in 169 of 200
+  tries, a key in 165, so a word that a keyboard took back and wrote again came out wrong.
+- **What a keyboard deletes around the selection is not the selection** (`InputConnection.deleteSurroundingText`,
+  `apksimDelete`). Backspace deletes the selection first, and the protocol has no command for the rest. The script moves the
+  selection there, deletes as an edit (the page gets its `input` events, undo works) and puts the selection back. It uses
+  `Selection.modify`, which works in an `email` or `number` field too, whose offsets a script may not have.
+- **Nothing past the cache** for `LOAD_CACHE_ONLY` and `setBlockNetworkLoads(true)`, which Chromium's WebView treats alike
+  (`WebPage.cacheOnly`): the engine is told that it is offline (`Network.emulateNetworkConditionsByRule`), and what is not kept
+  is `ERR_CACHE_MISS`. `navigator.onLine` stays true.
+- **An exception in the app's `shouldInterceptRequest` ends the app**, as on a device: it is thrown again on the main thread,
+  with its own stack. It was swallowed with the request left waiting. One in the stream the app gave fails that request only.
+- **`onPageFinished` alone for an aborted load** (a link the app took, a refused certificate, one that was overtaken): Android's
+  `AwWebContentsObserver` does the same.
+- **The app's changes reach a page that goes on by itself.** An interface added or removed, DOM storage and the cookie
+  settings hold from the next document on, whoever asked for it (`WebBridge.changed`, `WebPage.cookieSettings`).
+- **Whose document a request or a commit is, is known by its loader's id** (`WebPage.started`, `Navigation`), not by its
+  address: the engine writes an address in its own way, and two loads may share one. It begins the app's loads one by one, with
+  a `Page.frameStartedNavigating` each. It ignores a second load of the address it is just loading, so a second one that brings
+  something else is sent after a `Page.stopLoading`.
+- **"Committed" comes from the page's process, and the engine's own may not know it yet.** Asked at once, it told of
+  the history entry before, or `Not attached to an active page`, and for a frame of its parent's storage key: the page
+  was kept under another entry (going back showed an error), and the frame's site was not on the list of what to clear.
+  `WebPage.historyWith` and `storageOf` ask again until the answer is about this document, for half a second at most.
+- **A page of more than 2 MB is no address** (`WebPage.unnamed`): Chromium drops a longer `data:` URL. The page is given as the
+  answer to a request for `http://apksim.invalid/N`, with a CSP `sandbox` that gives it the origin of a `data:` page, none.
+- **Extra headers stay with the address** (`WebPage.extra`), for a reload, history and a link to it, until a load of it
+  brings others or none; `Referer` goes with the one load. So does Chromium's `AwContents`.
+- **Every frame is asked for what Copy and Cut take**, and the one with the focus answers (`apksimSelected`): the frames' scripts
+  are apart, and only the main one was asked. A cross-site frame is in the page's process, so its script is in the same session.
+- **The picture** is the protocol's screencast at the view's own pixels, acknowledged after the main thread took it; JPEG
+  while large pictures come often, else PNG. Text at 822x1782: 60 fps either way; a page of noise: 35 fps as PNG, 60 as JPEG.
+  Touch goes to the engine, which scrolls and flings; the view's scroll position is the one in the picture.
+
+**Cookies and storage.** Between runs the app's cookie file is the truth (`ShadowSimCookieManager`), so *clear data*, a copied
+slot and a slot from before there was an engine are right; `WebCookies` fills the engine's store at its start, and while it runs
+`CookieManager` asks the engine. A partitioned cookie is kept under the site of the page around it: `getCookie` gives the ones of the
+address's own site only and `setCookie` with `Partitioned` stores there, as Chromium's `android_webview/browser/cookie_manager.cc`
+does (the engine lists those of every site, and they were all given). `localStorage` and IndexedDB are in the profile, `STATE/browser/PACKAGE/SLOT/ID/webview`.
+A marker in the app's own data (`app_webview/apksim`) says whether they still belong to it: with the marker gone, what
+`SLOT.device/webview-storage` lists is cleared before the first page. That file has storage keys and not origins, because Chromium
+keeps a frame's storage apart in every site it is embedded in and clears it only by that key (`Storage.getStorageKeyForFrame`,
+`clearDataForStorageKey`); `clearDataForOrigin` leaves it and still answers with success. The engine clears only through a page: what `WebStorage`
+deletes with no WebView there stays in the file with a `-` in front until the engine has said that it is gone. A document that is
+shown when its site is cleared may store more afterwards: its key stays on the list, so `getOrigins` still has the site then.
+`clearCache` goes the same way (`-cache`; `Network.clearBrowserCache`, which drops what is in memory too), because the cache is
+all views' and the view it is called on may have no page. A page that a script closed takes no commands though its view lives on:
+one that is told to clear something then answers `Session with given id not found`, so `WebPage.closed` takes it off the list.
+Session cookies end with the app, as on Android.
+
+**What it costs**, with a small local page, the medians of one run (M-series, 30 cores, 96 GB, busy with other work; memory
+is `footprint` per process, added up, 6 s after the page):
+
+| | 1 instance | 10 at once |
+|---|---|---|
+| No page yet: engine processes; the app itself | 0; 81 MB | 0; 81 MB each |
+| First WebView page, engine start included | 0.33 s | 0.63 s |
+| A page after it | 0.06 s | 0.06 s |
+| WebView engine; the app itself | 74 MB; 102 MB | 75 MB each, 745 MB in all; 96 MB each |
+| Browser window's engine (headless), when one is open | 226 MB; page asked for after 0.6 s | 228 MB each (221 to 435), 2.8 GB in all; 2.0 s |
+
+`footprint` ends with a "Summary Footprint" line when it is given several processes: adding that too doubles the result.
+
+An app without a WebView pays nothing that could be measured: the test app's cold launch is 7.60 thousand million instructions
+before the WebViews and 7.63 after (`/usr/bin/time -l`, medians of 8), the peak memory 114 MB both times.
+
+**A real app:** Wikipedia for Android (`org.wikipedia` in `scripts/corpus.json`), whose articles are a WebView with a bridge:
+an article opened from its link, scrolled, a link in it tapped (the app's own preview came up), the next article read, and
+*Find in article* gave 1/22 with the match marked.
+
+**The User-Agent is the engine's own** and says `HeadlessChrome`. A site that turns WebViews or automation away will
+do so here too; Google's sign-in refuses embedded pages by policy.
+
+Limits, all without a silent success where there is something to answer:
+
+- No WebGL, web content in the accessibility tree (`ui tree`, `nodes`, screen readers), fullscreen video, zoom,
+  `textZoom`, `pauseTimers`, `PictureListener` or favicons. No date or colour picker. No message channels
+  (`createWebMessageChannel`; `postWebMessage` without ports works).
+- A page gets no camera, microphone or location. Service workers' requests do not come to `shouldInterceptRequest`,
+  nor do `content:` pages load. `MIXED_CONTENT_ALWAYS_ALLOW` is not followed.
+- Bridge calls from a frame of another origin or a sandboxed one are not answered.
+- A bridge call in `beforeunload` is made, but returns `undefined` (a page that is leaving gets no `prompt`). One in `pagehide`,
+  `unload` or a `visibilitychange` on leaving is never made: the engine does not deliver the binding's call then (measured).
+- Reload, back and forward to a `postUrl` page ask for it with GET, and `onFormResubmission` is not called.
+- The app lives on whatever `onRenderProcessGone` returns; a device ends it for `false`.
+- `WebViewDatabase` keeps no HTTP passwords, and `useHttpAuthUsernamePassword()` says so with `false`.
+- With `LOAD_CACHE_ONLY` a kept answer that has expired counts as a miss, and with `LOAD_CACHE_ELSE_NETWORK` the site is asked
+  about it; Android shows it either way.
+- Kept but without effect: `setMediaPlaybackRequiresUserGesture`, `setMinimumFontSize`, `setAllowFileAccessFromFileURLs`,
+  `setAllowUniversalAccessFromFileURLs`.
+- `setAcceptCookie(false)` stops the app's cookies and `document.cookie`, not a response's.
+- `saveState` keeps addresses and `restoreState` loads only the current one. In `onReceivedSslError` the certificate itself is
+  empty; its error and address are right.
+- The network tap, `--network record` and `replay`, and the flight recorder do not see a page's traffic.
 
 ## Proxy
 
 `APKSIM_BROWSER_PROXY=http://HOST:PORT` (or `https`, `socks5`) for one launch becomes `-Dapksim.browser.proxy`: one endpoint for
-the instance's browser, not kept for the next launch (a standby starts without it). It covers the browser only, not the app's own connections (there is no `--proxy` yet; that option can set the
+the instance's browser and its WebViews, not kept for the next launch (a standby starts without it). It covers those only, not the
+app's own connections (there is no `--proxy` yet; that option can set the
 same property). A value that is not a proxy fails the page instead of opening it without one. No user name or
 password in it: an argument is visible to every process.
 
@@ -149,6 +274,13 @@ decision and stays that way.
   the engine's program started inside that sandbox with its own off, on a page that tries loopback, the Mac's address, its
   `.local` name and STUN: nothing arrives, though all of it does outside. Its site and provider are local.
 - `scripts/check-no-network.sh` (CI): the helper refuses under `--no-network` and in a beamed instance.
+- `scripts/webview-check.sh` (needs `apksim browser install webview` and the Android SDK; about a minute; not in CI): `testapks/webview-fixture`
+  against a local site, all of "WebView" above: loads, callbacks and their order, the bridge, dialogs, errors, history, touch, typing,
+  deleting around a selection, the cache alone, an app that throws, the picture, two instances' cookies and storage, a restart, cleared data, the proxy alive and dead, a killed page process, no engine.
+  `--no-network`, from a cold start and from a standby: no engine process, no request, and an error that names the option, a
+  reload's too. The app cannot go around that: the helper started inside its sandbox refuses, and the engine's program started
+  there with its own sandbox off runs its page, but nothing it tries arrives (loopback, the Mac's address, its `.local` name, STUN
+  over UDP), though all of it does outside.
 - `scripts/check-sandbox-writes.sh` (CI): `STATE/browser` closed to the app.
 - By hand: `--window background`, two instances side by side.
 
