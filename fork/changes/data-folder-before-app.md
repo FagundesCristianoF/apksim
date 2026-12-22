@@ -13,7 +13,10 @@
     too; the package manager answers about the app's own package before its Application is attached, or made.
   - Upstream's permission checks (upstream 1060) answer before the Application is made, by its grants, and never make it:
     `RuntimeEnvironment.getApplication()` there recursed until the stack ended, in every test after the first one that used
-    telephony, and made a second Application when the first's constructor asked the Bluetooth adapter.
+    telephony, and made a second Application when the first's constructor asked the Bluetooth adapter. The same between
+    the Application's constructor and its `super.attachBaseContext`, where it is there but throws at every question.
+  - Upstream's `<property>` queries (`getProperty`, `queryApplicationProperty` and the others) answer there too, with
+    what the manifest says.
   - Test runs and a standby's warm-up take no slot.
 - Touches:
   - Upstream files changed:
@@ -41,7 +44,12 @@
     - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/BluetoothTest.kt`: the adapter asked in an
       Application's constructor
     - `runtime/src/main/java/dev/apksim/health/ShadowSimPackageManager.java`: knows the app's package without its
-      Application
+      Application, and answers `<property>` queries without it
+    - `runtime/src/main/java/dev/apksim/ManifestProperties.java`: opens the APK when the Resources it gets are without it
+    - `runtime/src/main/java/dev/apksim/ShadowSimUiAutomation.java`: `revokeRuntimePermission` asks the system context
+    - `testapks/composeapp/app/src/main/AndroidManifest.xml`: a `<property>` for the test
+    - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/HarnessRunner.kt`: `onNextAttach`
+    - `docs/internals/instrumentation-tests.md`: which context the checks ask
     - `runtime/src/main/java/dev/apksim/SdcardSeeds.java`: a comment
     - `website/docs/devices-and-launch-options.md`: when `--data-file` is written
     - `docs/internals/storage-and-device.md`: the entry about it
@@ -50,6 +58,8 @@
     - `docs/beam.md`: which app code can print before the slot's line
   - New files of the fork:
     - `runtime/src/main/java/dev/apksim/AppDataSlot.java`: takes the slot and links the folder
+    - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/BeforeApplicationTest.kt`: what a constructor
+      and an unattached Application are answered
 - Proof: after `scripts/build.sh` and building the test app:
 
   ```bash
@@ -58,7 +68,7 @@
   python3 scripts/instrument.py $A/debug/app-debug.apk $A/androidTest/debug/app-debug-androidTest.apk --grant-permissions \
     -e permissions grant -e class dev.apksim.composeapp.InstallPermissionsTest
   python3 scripts/instrument.py $A/debug/app-debug.apk $A/androidTest/debug/app-debug-androidTest.apk \
-    -e class dev.apksim.composeapp.BluetoothTest
+    -e class dev.apksim.composeapp.BluetoothTest,dev.apksim.composeapp.BeforeApplicationTest
   ```
 - On upstream sync: drop this change when upstream passes the proof without it (the test app's part of it stays).
 - Depends on: #13 and #17, for changes in the same places (`ShadowSimPackageManager.java`, `scripts/relocate-libs.java`).

@@ -59,6 +59,8 @@
         android:supportsRtl="true"
         android:windowSoftInputMode="adjustResize"
         android:theme="@style/Theme.ComposeApp">
+        <!-- BeforeApplicationTest: what the package manager says of it while there is no Application to ask. -->
+        <property android:name="dev.apksim.composeapp.PROPERTY" android:value="of the application" />
         <activity
             android:name=".MainActivity"
             android:theme="@style/Theme.ComposeApp.Expressive"

@@ -494,10 +494,11 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
 
   /** Of the app's own package, the one an app can see here. */
   private static java.util.List<PackageManager.Property> queryProperty(String kind, String name) {
-    return dev.apksim.ManifestProperties.query(manager(), kind, name, RuntimeEnvironment.getApplication().getPackageName());
+    return dev.apksim.ManifestProperties.query(manager(), kind, name, ActivityThread.currentPackageName());
   }
 
+  /** The app's, or the system context's while the app is not there to ask (see {@link #isOwn}). */
   private static PackageManager manager() {
-    return RuntimeEnvironment.getApplication().getPackageManager();
+    return dev.apksim.PermissionGuards.context().getPackageManager();
   }
 }

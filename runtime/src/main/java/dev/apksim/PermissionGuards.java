@@ -175,7 +175,7 @@ public final class PermissionGuards {
   }
 
   /**
-   * Who asks about permissions: the app, or the system context before it is made. The grants (the install's,
+   * Who asks about permissions: the app, or the system context before it is made and attached. The grants (the install's,
    * InstallState.beforeApplication) are there already then, and kept by process and user, so it answers the same.
    */
   public static android.content.Context context() {
@@ -183,9 +183,13 @@ public final class PermissionGuards {
     return app != null ? app : RuntimeEnvironment.systemContext;
   }
 
-  /** The app, or null before it is made. Not getApplication(), which makes it, and is asked here while it is being made. */
+  /**
+   * The app, or null before it is made and until its {@code super.attachBaseContext}: a ContextWrapper with nothing in
+   * it, which throws at every question. Not getApplication(), which makes it, and is asked here while it is being made.
+   */
   private static Application app() {
-    return RuntimeEnvironment.application;
+    Application app = RuntimeEnvironment.application;
+    return app != null && app.getBaseContext() != null ? app : null;
   }
 
   /** The app's ApplicationInfo, which the process has before the app itself (AppBinding.bound); null before that. */

@@ -272,7 +272,8 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   elements (API 31), which Robolectric answers `NameNotFoundException: unsupported` and its `PackageParser` drops. Read from the APK's
   `AndroidManifest.xml` through its own `AssetManager` when an app first asks, so a launch that never asks pays nothing; typed as
   `ParsingPackageUtils.parseMetaData` types them. As in the system's `PackageProperty`, a component's and its application's do not
-  answer for each other. Not done: a query sees the app's own package only.
+  answer for each other. Asked in the Application's constructor or before its `super.attachBaseContext`, the system context answers and the APK is
+  opened for it: Robolectric gives that context a package's Resources without the APK (`BeforeApplicationTest`). Not done: a query sees the app's own package only.
 - `getInstallSourceInfo` (`ShadowSimPackageManager`): as after `adb install`: initiated by `com.android.shell`, no installer, source OTHER; an installer given with
   `setInstallerPackageName` is named. `getInstallerPackageName` is null then, where Robolectric could throw "not installed".
 - `EmptyServices`: RestrictionsManager (an empty Bundle, no admin), the global search's searchables and LauncherApps' installer sessions (none), and

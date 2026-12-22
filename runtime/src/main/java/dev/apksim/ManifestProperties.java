@@ -70,6 +70,12 @@ public final class ManifestProperties {
     List<Entry> out = new ArrayList<>();
     AssetManager assets = res.getAssets();
     int cookie = assets.findCookieForPath(app.sourceDir);
+    if (cookie == 0) {
+      // Asked of the system context, before the app is there: Robolectric gives it a package's Resources without the APK.
+      assets = new AssetManager();
+      cookie = assets.addAssetPath(app.sourceDir);
+      res = new Resources(assets, res.getDisplayMetrics(), res.getConfiguration());
+    }
     if (cookie == 0) return out;  // a package with no APK of its own (one the app or a test registered)
     try (XmlResourceParser xml = assets.openXmlResourceParser(cookie, "AndroidManifest.xml")) {
       String kind = null, component = null;

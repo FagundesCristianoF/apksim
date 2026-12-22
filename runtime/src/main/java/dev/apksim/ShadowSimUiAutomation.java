@@ -515,11 +515,12 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
 
   /**
    * Robolectric leaves revoke to the real method, which does not update its granted set. A device revokes; so does
-   * this, and the telephony flags follow (issue 955).
+   * this, and the telephony flags follow (issue 955). Grants are the process's, whichever Context is asked: the
+   * system's, as asking for the app makes one when there is none.
    */
   @Implementation
   protected void revokeRuntimePermission(String packageName, String permission) {
-    org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(permission);
+    org.robolectric.Shadows.shadowOf(new android.content.ContextWrapper(RuntimeEnvironment.systemContext)).denyPermissions(permission);
   }
 
   private static ParcelFileDescriptor output(byte[] bytes) {

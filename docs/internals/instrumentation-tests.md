@@ -504,7 +504,7 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   (`InstallState` -> `PermissionGuards.syncTelephony`), and follow each grant or revoke of a telephony permission
   (`ShadowContextWrapper` / `ShadowSimUiAutomation`). The setters write static fields, so a grant of an unrelated
   permission does not look up TelephonyManager and the other services, and install does not load those shadows until the
-  app uses them. The install's grants come before the Application is made, so until then the checks ask the system context
+  app uses them. The install's grants come before the Application is made, so until then, and until it is attached to a Context, the checks ask the system context
   (`PermissionGuards.granted`; `RuntimeEnvironment.getApplication()` would make the app from inside its own making). `TelephonyManager.getLine1Number` wants READ_PHONE_NUMBERS (READ_SMS, or READ_PHONE_STATE below target
   30). `getDataNetworkType`, `getVoiceNetworkType`, and (from target 30) `getNetworkType` also accept
   READ_BASIC_PHONE_STATE (`getNetworkType` returns `NETWORK_TYPE_UNKNOWN` at target 29 without permission and needs no
