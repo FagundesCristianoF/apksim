@@ -42,3 +42,54 @@ in both live launches and `--instrument` runs.
   (not wired into `ci-smoke.sh`, since the Docker image does not stage `work/experimental/`). It
   verifies out-of-JAR packaging, disabled zero-classload baseline, fine/coarse-only/date-line/
   revoked/cleared/fresh-launch cases, and an `--instrument` journey (`FusedLocationInstrumentTest`).
+
+## Google sign-in (`--google-sign-in FILE`)
+
+User documentation, the research behind it and which apps it can serve: [google-sign-in.md](../google-sign-in.md).
+Built from `experimental/google-sign-in/` into `work/experimental/google-sign-in.jar`, cold launches only, installed by
+`GoogleSignInPilot.install` before `Application.onCreate`, like the location pilot. A launch without the option loads
+none of it; the runtime holds the seam only (`SignInProvider`).
+
+- **Classes:** `GoogleSignInPilot` (the ways in: Credential Manager, the two sign-in screens, the control command),
+  `GmsSignInBinders` (the two bound services and the package stand-ins), `SignInFlow` (one turn at a time: chooser,
+  browser, token, answer), `GoogleOAuth` (the code flow and every check of an ID token), `LoopbackRedirect`,
+  `GoogleAccounts` (the slot's file), `GoogleSignInConfig`, `SafeParcels` (the library's parcel format).
+- **Ways in:** `CredentialService` offers each Credential Manager request to `SignInProvider.current` first and answers
+  as a phone without a provider when it declines. `ActivityResults.outside` does the same for an intent that leaves the
+  app, before the browser. The older API's own `SignInHubActivity` starts `GOOGLE_SIGN_IN` in Play services;
+  Identity's service gives a `PendingIntent` whose number stands for the request.
+- **`ExternalBinders.refuseOthers(package)`:** a bind to any other service of that package answers `false`, so an API
+  without a stand-in fails with its usual status instead of waiting. Services registered by another pilot stay.
+- **The packages look installed only to the app's own library** (version and Google's public certificate, as in the
+  other pilots): it stops before the first bind otherwise. Nothing of this reaches Google.
+- **The version is a promise.** With a current one, the Maps library (which asks for 13.4) loads its code from the
+  package and throws `IllegalStateException` out of `onCreate`. So an app with a Maps key is told 12.8.74: older than
+  Maps wants, newer than GoogleSignInClient wants (12.4.51). One Tap wants 17.8.95 and reports an update too.
+- **A wrong audience is never handed out.** `SignInFlow.unserved` compares the app's server client ID with the file's
+  `client_id` and `serves` before anything is shown.
+- **The sandbox:** the launcher's profile denies `file-read-data` on every `apksim-google-accounts.json`, and with the
+  option allows this launch's slot names again. The allow must name the same operation: measured, an `(allow file-read*
+  ...)` after a `(deny file-read-data ...)` leaves the file closed. Reading is not the only road: without the write
+  rules, a launch renamed the file (or its folder, or swapped it with `renamex_np`) and read it under the new name. So
+  the file is matched by name in any folder (a name no app would use), its writes are denied, and no `NAME.device`
+  folder may be unlinked. Nor may any folder above it, up to the root (`path-ancestors`): measured, an app moved the
+  package's folder out, renamed the device folder there to a slot it may read, and moved it back. `file-clone` is denied
+  on the same folders, because `clonefile` copies a whole folder and the sandbox asks about none of the files in it; a
+  clone of the state folder also held the browsers' cookies. Folders inside a device folder still clone (the flight
+  recorder). The profile was tried on macOS 27.2, and CI's `startup-gate` runs the check on macOS 15; nothing older was
+  tried, and a system without the `file-clone` operation would refuse the whole profile. Deleting and renaming are one
+  operation (`file-write-unlink`), so `--fresh` without the option leaves `apksim-google-accounts.cleared` beside the
+  file (`Storage.clearDataDir`), and `GoogleAccounts.sweep` deletes the accounts when a launch with the option first
+  asks for them. An app can leave that mark too, or delete it: accounts are forgotten or kept, never read or planted.
+  Letting `--fresh` empty the file was tried and is worse: an `(allow file-write-data ...)` by name outlives every later
+  `(deny file-write* ...)`, so each app, a beamed one too, could write any file of that name on the Mac.
+  `scripts/check-sandbox-writes.sh` tries each road.
+- **Copies of the device folder** leave the accounts out: `SlotPack.add`, `FlightRecorder.cloneDevice` and
+  `KeptSlot.restore` (`scripts/crawl.py`).
+- **Without asking:** `SignInFlow.begin` takes the one account by itself only while it is the one signed in
+  (`GoogleAccounts.signedIn`), so sign-out and `clearCredentialState` end auto-select. An account the app names
+  (`setAccountName`) is taken too, signed in or not. A `knownOnly` request offers no new account, and `back` refuses one
+  that arrives through a known account's visit to the browser.
+- **Check:** `scripts/google-sign-in-check.py` (by hand; scripts-docs-ci.md). Not done: rotation while a sign-in is
+  open (the recreated activity gets no result), scopes beyond the profile, server auth codes, phone number hints, warm
+  launches, an account at Google itself.
