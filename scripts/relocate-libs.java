@@ -170,7 +170,8 @@ public class RelocateLibs {
   /**
    * Patches Robolectric's {@code AndroidTestEnvironment} so it does not eagerly construct {@code BouncyCastleProvider}
    * (709 classes) in {@code <clinit>}, delegating instead to {@code dev.apksim.LazyBouncyCastle.provider()}, and
-   * registers each manifest receiver without making it ({@code dev.apksim.ManifestReceivers.lazy}).
+   * registers each manifest receiver without making it ({@code dev.apksim.ManifestReceivers.lazy}). The app's data and
+   * its install are there before its first class runs ({@code AppDataSlot}, {@code AppBinding}).
    */
   static ClassVisitor patchAndroidTestEnvironment(ClassVisitor next) {
     final String env = "org/robolectric/android/internal/AndroidTestEnvironment";
@@ -178,6 +179,10 @@ public class RelocateLibs {
     final String bcDesc = "L" + bc + ";";
     return new ClassVisitor(Opcodes.ASM9, next) {
       private boolean receivers;
+      private boolean dataFolder;
+      private int installed;
+      private int applicationClass;
+      private boolean bound;
 
       @Override
       public MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] ex) {
@@ -234,7 +239,42 @@ public class RelocateLibs {
               receivers = true;
               return;
             }
+            // getApplicationClass: found, not initialized (AppBinding). One by the Config, two by the
+            // manifest and two by the ApplicationInfo.
+            if (op == Opcodes.INVOKESTATIC && "getApplicationClass".equals(name)
+                && ("java/lang/Class".equals(o) && "forName".equals(n)
+                    || "org/robolectric/shadows/ClassNameResolver".equals(o) && "resolve".equals(n))) {
+              super.visitMethodInsn(op, "dev/apksim/AppBinding", "applicationClass", d, false);
+              applicationClass++;
+              return;
+            }
+            // installAndCreateApplication: the package, given to AppBinding with the app's folders still to be made.
+            if ("installAndCreateApplication".equals(name) && env.equals(o) && "setUpPackageStorage".equals(n)) {
+              super.visitInsn(Opcodes.DUP);
+              super.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/apksim/AppBinding", "installing", "(Ljava/lang/Object;)V", false);
+              installed |= 1;
+            }
+            // Its own addition of the package is too late (AppBinding.bound adds it).
+            if (op == Opcodes.INVOKEVIRTUAL && "installAndCreateApplication".equals(name)
+                && "org/robolectric/shadows/ShadowPackageManager".equals(o) && "addPackageInternal".equals(n)) {
+              super.visitInsn(Opcodes.POP2);
+              installed |= 2;
+              return;
+            }
             super.visitMethodInsn(op, o, n, d, itf);
+            // installAndCreateApplication: the LoadedApk of the app the process is bound to.
+            if (op == Opcodes.INVOKEVIRTUAL && "installAndCreateApplication".equals(name)
+                && "android/app/ActivityThread".equals(o) && "getPackageInfo".equals(n)) {
+              super.visitInsn(Opcodes.DUP);
+              super.visitMethodInsn(Opcodes.INVOKESTATIC, "dev/apksim/AppBinding", "bound", "(Ljava/lang/Object;)V", false);
+              bound = true;
+            }
+            // installAndCreateApplication: the app's folders are made and none of its objects is yet (AppDataSlot).
+            if (op == Opcodes.INVOKESTATIC && "org/robolectric/shadows/ShadowActivityThread".equals(o)
+                && "setApplicationInfo".equals(n)) {
+              super.visitMethodInsn(op, "dev/apksim/AppDataSlot", "beforeApplication", "()V", false);
+              dataFolder = true;
+            }
           }
         };
       }
@@ -242,6 +282,10 @@ public class RelocateLibs {
       @Override
       public void visitEnd() {
         if (!receivers) throw new IllegalStateException("AndroidTestEnvironment: no manifest receiver is made");
+        if (!dataFolder) throw new IllegalStateException("AndroidTestEnvironment: no place to link the app's data folder");
+        if (applicationClass != 5 || !bound) throw new IllegalStateException("AndroidTestEnvironment: not the lookups of "
+            + "the app's Application class (" + applicationClass + ") or of its LoadedApk (" + bound + ")");
+        if (installed != 3) throw new IllegalStateException("AndroidTestEnvironment: the app's package is not added where expected (" + installed + ")");
         super.visitEnd();
       }
     };

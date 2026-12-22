@@ -37,6 +37,9 @@ open class ComposeApp : Application() {
    * before onCreate: apksim must crash as a device does, FATAL EXCEPTION and the process ended (issue 104).
    */
   override fun attachBaseContext(base: android.content.Context) {
+    // Before this object has a Context: the package manager must not ask it anything.
+    val own = base.packageManager.getPackageInfo(base.packageName, PackageManager.GET_PERMISSIONS)
+    vibrateBeforeAttach = own.requestedPermissions?.indexOf(Manifest.permission.VIBRATE)?.let { own.requestedPermissionsFlags?.getOrNull(it) }
     super.attachBaseContext(base)
     DeviceProbe.setBeforeAsking()  // first: a read of its switch would be the first question
     densityAtAttach = base.resources.displayMetrics.densityDpi
@@ -44,6 +47,11 @@ open class ComposeApp : Application() {
     statAtAttach = readProc("stat")
     abisAtAttach = Build.SUPPORTED_ABIS.toList()
     if (System.getProperty(DeviceProbe.ASKED).toBoolean()) DeviceProbe.log("attach", base)
+    slotAtAttach = SlotStateActivity.describe(base)
+    startsAtAttach = SlotStateActivity.countStart(base)
+    dataAtAttach = SlotStateActivity.describeData(base)
+    installAtAttach = SlotStateActivity.describeInstall(base)
+    androidIdAtAttach = Settings.Secure.getString(base.contentResolver, Settings.Secure.ANDROID_ID)
     if (System.getProperty(CRASH_IN_ATTACH).toBoolean()) throw IllegalStateException("thrown in attachBaseContext")
   }
 
@@ -188,6 +196,9 @@ open class ComposeApp : Application() {
       try { java.io.RandomAccessFile(java.io.File("/proc/self/$name"), "r").use { it.readLine() } } catch (e: java.io.IOException) { null }
     /** /proc/self/stat and cmdline in this class's static initializer, before there is an Application (ProcFilesTest). */
     val statAtClassInit: String? = readProc("stat")
+
+    /** What this class's static initializer finds of the app, as a protected app's reads it there: no Context yet. */
+    val boundAtClassInit: String = BoundApp.describe()
     val cmdlineAtClassInit: String? = readProc("cmdline")
     /** Build.SUPPORTED_ABIS in attachBaseContext, where a native library loader picks its ABI (DeviceAbiTest). */
     @Volatile var abisAtAttach: List<String>? = null
@@ -230,6 +241,16 @@ open class ComposeApp : Application() {
     @Volatile var slotAtCreate: String? = null
     /** The preference and file of the app's own that onCreate found (apksim's --data-file; SlotStateActivity). */
     @Volatile var dataAtCreate: String? = null
+    /** Both as attachBaseContext saw them, and how many starts it had counted in the app's data folder, with this one. */
+    @Volatile var slotAtAttach: String? = null
+    @Volatile var dataAtAttach: String? = null
+
+    /** What an install leaves, and a seeded file of /sys, as attachBaseContext found them (SlotStateActivity). */
+    @Volatile var installAtAttach: String? = null
+    @Volatile var androidIdAtAttach: String? = null
+    /** The flags the package manager gave of VIBRATE before Application.attachBaseContext (InstallPermissionsTest). */
+    @Volatile var vibrateBeforeAttach: Int? = null
+    @Volatile var startsAtAttach = 0
     /** BluetoothAdapter.isEnabled() in onCreate (null: no adapter, or the device refused: "unknown"). */
     @Volatile var bluetoothOnAtCreate: Boolean? = null
   }

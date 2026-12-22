@@ -97,6 +97,8 @@ final class AppClasses {
   private volatile List<ZipFile> splitZips;
   private volatile ClassCache cache;
   private volatile boolean stripKotlinMetadata;
+  /** The protocol of the URLs the app's files have on the JVM's class path. App code sees them as {@link AppResources}. */
+  static final String PROTOCOL = "apksim";
   /** Where this APK's files appear on the class path: "/app/", or "/test/" for a test APK. */
   private final String root;
   /** Classes of the APK this one is tested against (a test APK calls the app's classes), or null. */
@@ -269,6 +271,51 @@ final class AppClasses {
       if (a.find(cls) != null) return a.definition(cls);
     }
     return null;
+  }
+
+  static {
+    dev.apksim.dex.ArtClasses.definitions(AppClasses::definitionOf);
+  }
+
+  /**
+   * The classes the loader has from this file though one it was given earlier has them too: {@code DexFile.loadClass}
+   * can name the file.
+   */
+  private final java.util.Set<String> definedPastOthers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /** This file's class ("a/b/C") is the one its loader has now. */
+  void defined(String name) {
+    ClassLoader by = resolver.get();
+    if (by == ClassLoader.getSystemClassLoader()) {
+      AppLoader.served(name, this);
+      return;
+    }
+    for (AppClasses a : LOADED_BY.getOrDefault(by, List.of())) {
+      if (a == this) return;
+      if (a.find(name) != null) {
+        definedPastOthers.add(name);
+        return;
+      }
+    }
+  }
+
+  /** Where a loaded class of the app's was defined, by the loader that defined it, or null: not from a DEX file. */
+  private static dev.apksim.dex.Hierarchy.Definition definitionOf(Class<?> c) {
+    ClassLoader by = c.getClassLoader();
+    String name = c.getName().replace('.', '/');
+    if (!INSTALLED.isEmpty() && INSTALLED.get(0).loader == by) {
+      // A file an app put ahead of its APK can have replaced the APK's class of this name.
+      AppClasses added = AppLoader.servedBy(name);
+      return added != null ? added.definition(name) : installedDefinition(name);
+    }
+    List<AppClasses> all = by instanceof LiveInstrumentation.Loader i ? i.classes() : LOADED_BY.get(by);
+    if (all == null) return null;
+    AppClasses from = null;
+    for (AppClasses a : all) {
+      if (a.definedPastOthers.contains(name)) return a.definition(name);
+      if (from == null && a.find(name) != null) from = a;
+    }
+    return from == null ? null : from.definition(name);
   }
 
   static void onFirstFrame() {
@@ -795,6 +842,11 @@ final class AppClasses {
     return hierarchy.enumConstant(cls, field, fieldType);
   }
 
+  /** Whether a class of the app lists another as its member, or null; found as {@link #shape} finds a class. */
+  private Boolean listsMember(String cls, String member) {
+    return hierarchy.listsMember(cls, member);
+  }
+
   private final dev.apksim.dex.Hierarchy hierarchy = dev.apksim.dex.Hierarchy.of(this::definition);
 
   /** Where a class is defined, for {@link #hierarchy}: this thread's view of its DEX file and its index there. */
@@ -813,8 +865,8 @@ final class AppClasses {
 
   /**
    * The cache's key for a hierarchy question: {@code NUL class NUL method descriptor}, or {@code NUL enum NUL field:type} for
-   * the name of the constant a field holds; the same with a NUL after it
-   * holds the next bits of the answer's hash ({@link #shapeAnswer}).
+   * the name of the constant a field holds, or {@code NUL class NUL ;member} for whether it lists the member; the same with
+   * a NUL after it holds the next bits of the answer's hash ({@link #shapeAnswer}).
    */
   private static final char HIERARCHY = '\0';
 
@@ -841,7 +893,10 @@ final class AppClasses {
     String rest = question.substring(sep + 1);
     int paren = rest.indexOf('(');
     String answer;
-    if (paren < 0) {
+    if (rest.startsWith(";")) {
+      Boolean lists = listsMember(cls, rest.substring(1));
+      answer = lists == null ? null : lists.toString();
+    } else if (paren < 0) {
       int colon = rest.indexOf(':');
       answer = enumConstant(cls, rest.substring(0, colon), rest.substring(colon + 1));
     } else {
@@ -1046,6 +1101,12 @@ final class AppClasses {
           if (cls.startsWith("java/")) return null; // most annotations' own: never an app's class
           asked(cls, field + ":" + fieldType);
           return AppClasses.this.enumConstant(cls, field, fieldType);
+        }
+
+        @Override
+        public Boolean listsMember(String cls, String member) {
+          asked(cls, ";" + member);
+          return AppClasses.this.listsMember(cls, member);
         }
 
         private void asked(String cls, String what) {
@@ -1504,6 +1565,60 @@ final class AppClasses {
     throw NOT_FOUND;
   }
 
+  /** The first of the test APK's and the app's files of that name (never a class), by a device's URL for it, or null. */
+  static URL resource(String path) {
+    List<URL> all = resources(path, true);
+    return all.isEmpty() ? null : all.get(0);
+  }
+
+  /** All of them: the test APK's (on a device's path it is before the app it tests), the app's base APK's, its splits'. */
+  static List<URL> resources(String path) {
+    return resources(path, false);
+  }
+
+  private static List<URL> resources(String path, boolean first) {
+    List<URL> out = new ArrayList<>(1);
+    if (path.equals(MockMakers.RESOURCE)) return out;  // which open() answers with another file's text
+    for (AppClasses a : INSTALLED.reversed()) {
+      try {
+        for (int i = 0; i < a.apks.size(); i++) {
+          ZipFile zip = i == 0 ? a.zipFile() : a.splitZips().get(i - 1);
+          URL url = zip.getEntry(path) == null ? null : entryUrl(a.apks.get(i).toFile(), path);
+          if (url == null) continue;
+          out.add(url);
+          if (first) return out;
+        }
+      } catch (IOException e) {
+        // An APK that cannot be opened has no resources to give.
+      }
+    }
+    return out;
+  }
+
+  /** The URL a device's class loaders give an entry of an archive: {@code jar:file:/path/base.apk!/a/b.txt}. */
+  static URL entryUrl(java.io.File file, String entryName) {
+    try {
+      // The entry's name as a URI path, so a '#' or a space in it survives.
+      String entry = new java.net.URI(null, null, "/" + entryName, null).getRawPath();
+      return new URL("jar:" + file.toURI() + "!" + entry);
+    } catch (java.net.URISyntaxException | java.net.MalformedURLException e) {
+      return null;
+    }
+  }
+
+  /** What {@link #resource}'s URL would read, from the archive that is open already; null when there is none. */
+  static InputStream resourceAsStream(String path) {
+    if (path.endsWith(".class")) return null;
+    for (AppClasses a : INSTALLED.reversed()) {
+      try {
+        return a.open(path);
+      } catch (IOException e) {
+        // The next one's.
+      }
+    }
+    return null;
+  }
+
   private static final FileNotFoundException NOT_FOUND = new FileNotFoundException() {
     @Override
     public synchronized Throwable fillInStackTrace() {
@@ -1608,7 +1723,7 @@ final class AppClasses {
         };
       }
     };
-    URL root = new URL(null, "apksim:" + rootPath, handler);
+    URL root = new URL(null, PROTOCOL + ":" + rootPath, handler);
     Field ucp = classes.loader.getClass().getSuperclass().getDeclaredField("ucp");
     ucp.setAccessible(true);
     Object path = ucp.get(classes.loader);

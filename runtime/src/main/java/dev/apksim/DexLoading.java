@@ -463,7 +463,9 @@ final class DexLoading {
       byte[] bytes = classes == null ? null : classes.translate(binary.replace('.', '/'));
       if (bytes == null) return null;
       try {
-        return DexLoading.<Class<?>, LinkageError>call(DEFINE, loader, binary, bytes, 0, bytes.length);
+        Class<?> c = DexLoading.<Class<?>, LinkageError>call(DEFINE, loader, binary, bytes, 0, bytes.length);
+        classes.defined(binary.replace('.', '/'));
+        return c;
       } catch (LinkageError e) {
         // Defined meanwhile (DexFile.loadClass from two threads, with no lock of the loader's).
         Class<?> loaded = DexLoading.<Class<?>, RuntimeException>call(FIND_LOADED, loader, binary);
@@ -653,14 +655,7 @@ final class DexLoading {
 
     @Implementation
     protected URL getEntryUrlOrNull(String entryName) {
-      if (zip == null || zip.getEntry(entryName) == null) return null;
-      try {
-        // The entry's name as a URI path, so a '#' or a space in it survives.
-        String entry = new java.net.URI(null, null, "/" + entryName, null).getRawPath();
-        return new URL("jar:" + file.toURI() + "!" + entry);
-      } catch (java.net.URISyntaxException | java.net.MalformedURLException e) {
-        return null;
-      }
+      return zip == null || zip.getEntry(entryName) == null ? null : AppClasses.entryUrl(file, entryName);
     }
 
     @Implementation

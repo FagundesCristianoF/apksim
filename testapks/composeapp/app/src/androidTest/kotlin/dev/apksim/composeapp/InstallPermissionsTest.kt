@@ -40,6 +40,30 @@ class InstallPermissionsTest {
     assertEquals(PackageManager.PERMISSION_GRANTED, ComposeApp.vibrateAtCreate)
   }
 
+  /** The app's own PackageInfo says so before its Application is attached to a Context, and reading it there works. */
+  @Test
+  fun theOwnPackageInfoIsThereBeforeTheApplicationIsAttached() {
+    val flags = ComposeApp.vibrateBeforeAttach
+    assertNotNull("the app asks for VIBRATE", flags)
+    assertTrue("VIBRATE granted: $flags", flags!! and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0)
+  }
+
+  /** The Application class's static initializer runs once the process is bound to the app, and knows its APK and package. */
+  @Test
+  fun theProcessIsBoundBeforeTheApplicationClassIsInitialized() = checkBound(ComposeApp.boundAtClassInit)
+
+  /** So does the AppComponentFactory's, which runs before that. */
+  @Test
+  fun theProcessIsBoundBeforeTheComponentFactoryIsMade() {
+    assumeTrue(android.os.Build.VERSION.SDK_INT >= 28)
+    checkBound(ComposeAppComponentFactory.boundAtClassInit)
+  }
+
+  private fun checkBound(bound: String) {
+    assertTrue(bound, bound.startsWith("${context.packageName} apk=true "))
+    assertTrue(bound, bound.endsWith(" installed=true"))
+  }
+
   /** A signature permission of the platform is not an ordinary APK's, whatever it asks for (even with `-e permissions grant`). */
   @Test
   fun signaturePermissionsAreNot() {

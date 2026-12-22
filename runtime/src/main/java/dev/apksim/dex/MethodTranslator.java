@@ -3525,6 +3525,15 @@ final class MethodTranslator implements Opcodes {
           "(Ljava/lang/Class;" + m.descriptor().substring(1), false);
       return;
     }
+    String resources = opcode == INVOKEVIRTUAL ? resources(ownerName, m) : null;
+    if (resources != null) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppResources", m.name(), resources, false);
+      return;
+    }
+    if (opcode == INVOKEVIRTUAL && "java/lang/Class".equals(ownerName) && ART_CLASSES.contains(m.name())) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtClasses", m.name(), "(Ljava/lang/Class;" + m.descriptor().substring(1), false);
+      return;
+    }
     if (opcode == INVOKEVIRTUAL && "java/lang/Runtime".equals(ownerName) && ("loadLibrary".equals(m.name()) || "load".equals(m.name()))) {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", "loadLibrary".equals(m.name()) ? "runtimeLoadLibrary" : "runtimeLoad",
           "(Ljava/lang/Runtime;Ljava/lang/String;)V", false);
@@ -3545,6 +3554,25 @@ final class MethodTranslator implements Opcodes {
     return owner.startsWith("org/objenesis/") || owner.startsWith("net/bytebuddy/") || owner.startsWith("org/mockito/")
         || owner.startsWith("io/mockk/");
   }
+
+  /**
+   * The descriptor of the method of {@code dev.apksim.AppResources} that answers this call for a Java resource (a name
+   * and what is found) of a class or a platform's class loader, which goes before the name; null for any other call.
+   */
+  private static String resources(String ownerName, DexFile.MethodRef m) {
+    boolean ofClass = "java/lang/Class".equals(ownerName);
+    if (!ofClass && !CLASS_LOADERS.contains(ownerName) && !DELEGATE_LAST.equals(ownerName)) return null;
+    boolean asked = switch (m.name()) {
+      case "getResource", "getResourceAsStream" -> true;
+      case "getResources" -> !ofClass;
+      default -> false;
+    };
+    if (!asked || !m.descriptor().startsWith("(Ljava/lang/String;)")) return null;
+    return (ofClass ? "(Ljava/lang/Class;" : "(Ljava/lang/ClassLoader;") + m.descriptor().substring(1);
+  }
+
+  /** Class's questions about nesting that {@link ArtClasses} answers. */
+  private static final Set<String> ART_CLASSES = Set.of("getDeclaringClass", "getEnclosingClass", "isMemberClass", "getSimpleName", "getCanonicalName");
 
   /** The reflective calls ArtAccess checks first, as owner.name+descriptor. */
   private static final Set<String> ART_ACCESS = artAccess();
@@ -3663,6 +3691,12 @@ final class MethodTranslator implements Opcodes {
             "(Ljava/lang/Runtime;I)V", false);
       }
     }
+    // How a class is nested, as for a call.
+    if (kind == 5 && "java/lang/Class".equals(o) && ART_CLASSES.contains(m.name())) {
+      return new Handle(H_INVOKESTATIC, "dev/apksim/dex/ArtClasses", m.name(), "(Ljava/lang/Class;" + m.descriptor().substring(1), false);
+    }
+    String resources = kind == 5 ? resources(o, m) : null;
+    if (resources != null) return new Handle(H_INVOKESTATIC, "dev/apksim/AppResources", m.name(), resources, false);
     return new Handle(tag, o, m.name(), m.descriptor(), kind == 8 || (kind != 6 && isInterface.test(o)));
   }
 

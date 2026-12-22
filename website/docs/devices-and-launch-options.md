@@ -301,9 +301,8 @@ server.
   process. A value the app changed is put back.
 - A `NAME.xml.bak` beside a written preferences file, and the `-journal`, `-wal` and `-shm` files beside a written
   database, are deleted, since they would undo it.
-- It is written before `Application.onCreate`, but after `attachBaseContext`, which does not see it. A preferences
-  file the app opens there stays cached, so `onCreate` does not see the seeded values either, and a later write by the
-  app replaces the file.
+- It is written before any code of the app runs, so its `Application`'s static initializer, constructor,
+  `attachBaseContext` and `onCreate` all read it.
 - Test runs (`--instrument`) do not write it.
 
 **`--broadcast`** is for debug receivers that set flag overrides: what
