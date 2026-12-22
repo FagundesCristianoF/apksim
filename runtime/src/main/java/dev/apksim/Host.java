@@ -334,7 +334,9 @@ public class Host {
                 closed = dispatch(up);
               }
             } else if (e.type() == SimWindow.UP) {
-              controls.show();  // a click on the home or lock screen brings the app back
+              controls.clickedHidden();  // a click on the home or lock screen brings the app back
+            } else if (e.type() == SimWindow.BACK && controls.backInBrowser()) {
+              // the page over the app closes
             } else {
               closed = e.type() == SimWindow.CLOSE;
             }
@@ -486,13 +488,17 @@ public class Host {
           if (Inspect.wanted()) Inspect.serve(rootViews(), false, false, 0, w, h, null);  // answered, with no windows
           // The last activity finished. A device's process lingers, and a hand-off that finished first may start the
           // next activity from a posted message or a coroutine: the app runs on for a moment before apksim ends.
-          if (emptySince == 0) emptySince = System.nanoTime();
-          if (!background) {
+          // With a page of its in the instance's browser it stays, as the process a phone keeps behind Chrome: a sign-in
+          // comes back to what the app holds in memory. The moment starts when the page is closed.
+          boolean behindPage = controls.browserOpen();
+          if (behindPage) emptySince = 0;
+          else if (emptySince == 0) emptySince = System.nanoTime();
+          if (!background && !behindPage) {
             if (System.nanoTime() - emptySince >= Exits.LINGER_MS * 1_000_000L) break;
             pace(last, false);
             continue;
           }
-          // Started with no activity (--no-activity), it is a process a device keeps for its services and providers:
+          // Started with no activity (--no-activity) or behind its page, it is a process a device keeps for its services and providers:
           // it stays, before its first activity and after its last, until it is told to quit. Nothing on screen is
           // the state it is in, not a moment between two activities: a `settle` or a `wait-tree` is answered as for
           // an app with no window, and it sleeps until a message is due or something arrives (idleWait), where the
@@ -1850,7 +1856,7 @@ public class Host {
                   .setPositiveButton(android.R.string.ok, null)
                   .show();
             }
-          } else if (!"android.content.pm.action.REQUEST_PERMISSIONS".equals(next.getAction()) && !DeviceControls.openOnHost(next)) {
+          } else if (!"android.content.pm.action.REQUEST_PERMISSIONS".equals(next.getAction()) && !controls.openOnHost(next)) {
             // (Permission requests go to a system activity that is not here; Permissions answers them instead.)
             System.err.println("[apksim] no activity for " + next);
           }
@@ -1863,7 +1869,7 @@ public class Host {
           SystemLink.start(forResult ? results.elsewhere(requester, next) : 0, next, c);
         } else if (forResult) {
           results.outside(requester, next);
-        } else if (!DeviceControls.openOnHost(next)) {
+        } else if (!controls.openOnHost(next)) {
           System.err.println("[apksim] intent leaves the app, ignored: " + next);
         }
         continue;
@@ -1891,7 +1897,7 @@ public class Host {
       destroyActivity(done);
       results.finished(done.get());  // its setResult, delivered before the requester resumes
       ActivityController<? extends Activity> below = stack.peek();
-      if (below != null) arrange(new ArrayList<>(stack), false);
+      if (below != null) arrange(new ArrayList<>(stack), controls.hidden());
     }
     // An activity below the top that finished (startActivity(next) then finish(), the usual hand-off) is destroyed
     // too, as the system server would. It stayed stopped instead, its window up and its ViewModels alive.

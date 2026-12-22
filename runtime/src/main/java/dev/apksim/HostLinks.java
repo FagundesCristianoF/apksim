@@ -44,6 +44,14 @@ final class HostLinks {
     }
   }
 
+  /**
+   * Whether a tab shows this instance's links: one watches now, or serve started it for one ({@code apksim.linksToTab}),
+   * which attaches only once the app is up. A link opened before that waits in {@link #EARLY}.
+   */
+  static boolean forTab() {
+    return !WATCHERS.isEmpty() || Boolean.getBoolean("apksim.linksToTab");
+  }
+
   /** Tells the watchers of a link; false when nobody watches, or the link cannot be one line. */
   static boolean offer(String url, String redirect) {
     if (!oneToken(url) || (redirect != null && !oneToken(redirect))) return false;
