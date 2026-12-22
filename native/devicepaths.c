@@ -465,7 +465,7 @@ static int proc_file(const char *p, long long *tid) {
     if (!strcmp(r, "cmdline")) return P_CMDLINE;
     if (!strcmp(r, "limits")) return P_LIMITS;
     if (!strcmp(r, "io")) return P_IO;
-    if (!strncmp(r, "task/", 5) && (*tid = folder_number(r + 5, &r)) >= 0) {
+    if (!strncmp(r, "task/", 5) && (*tid = folder_number(r + 5, &r)) > 0) {
       return !strcmp(r, "/stat") ? P_STAT : !strcmp(r, "/status") ? P_STATUS : !strcmp(r, "/comm") ? P_COMM : P_NONE;
     }
   } else if (!strcmp(f, "/proc/meminfo")) {

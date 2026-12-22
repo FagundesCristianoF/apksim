@@ -1,6 +1,7 @@
 package dev.apksim.composeapp
 
 import android.app.ActivityManager
+import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.os.Process
@@ -21,6 +22,7 @@ import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -339,27 +341,45 @@ class ProcFilesTest {
     assertTrue(File("/proc/self/task/$pid/stat").readText().startsWith("$pid ($comm) "))
   }
 
+  /** Starts a [HandlerThread] and waits until its looper runs: [HandlerThread.run] sets the thread's priority after [HandlerThread.getLooper] returns. */
+  private fun startedHandlerThread(name: String, priority: Int): HandlerThread {
+    val worker = HandlerThread(name, priority).also { it.start() }
+    val ready = CountDownLatch(1)
+    Handler(worker.looper).post { ready.countDown() }
+    if (!ready.await(5, TimeUnit.SECONDS)) {
+      worker.quit()
+      throw AssertionError("$name did not start looping")
+    }
+    return worker
+  }
+
   /** A thread's priority is found by its number, from another thread too. */
   @Test
   fun aThreadsPriorityIsFoundByItsId() {
-    val worker = HandlerThread("proc-priority", Process.THREAD_PRIORITY_BACKGROUND).also { it.start() }
-    worker.looper
-    assertEquals(Process.THREAD_PRIORITY_BACKGROUND, Process.getThreadPriority(worker.threadId))
-    Process.setThreadPriority(worker.threadId, Process.THREAD_PRIORITY_DEFAULT)
-    assertEquals(Process.THREAD_PRIORITY_DEFAULT, Process.getThreadPriority(worker.threadId))
-    worker.quit()
+    val worker = startedHandlerThread("proc-priority", Process.THREAD_PRIORITY_BACKGROUND)
+    try {
+      assertEquals(Process.THREAD_PRIORITY_BACKGROUND, Process.getThreadPriority(worker.threadId))
+      Process.setThreadPriority(worker.threadId, Process.THREAD_PRIORITY_DEFAULT)
+      assertEquals(Process.THREAD_PRIORITY_DEFAULT, Process.getThreadPriority(worker.threadId))
+    } finally {
+      worker.quit()
+      worker.join(5_000)
+    }
   }
 
   /** The kernel takes the nearest priority there is: the lowest made less favorable is 20, and asking for it ended the thread. */
   @Test
   fun aPriorityOutOfRangeIsTheNearest() {
     val lowest = Process.THREAD_PRIORITY_LOWEST
-    val worker = HandlerThread("proc-lowest", lowest + Process.THREAD_PRIORITY_LESS_FAVORABLE).also { it.start() }
-    worker.looper
-    assertEquals(lowest, Process.getThreadPriority(worker.threadId))
-    Process.setThreadPriority(worker.threadId, 40)
-    assertEquals(lowest, Process.getThreadPriority(worker.threadId))
-    worker.quit()
+    val worker = startedHandlerThread("proc-lowest", lowest + Process.THREAD_PRIORITY_LESS_FAVORABLE)
+    try {
+      assertEquals(lowest, Process.getThreadPriority(worker.threadId))
+      Process.setThreadPriority(worker.threadId, 40)
+      assertEquals(lowest, Process.getThreadPriority(worker.threadId))
+    } finally {
+      worker.quit()
+      worker.join(5_000)
+    }
   }
 
   /** Linux finds a thread's own folder in /proc by its number too, though it lists only processes there. */
