@@ -16,7 +16,7 @@
     - `runtime/src/main/java/dev/apksim/gl/Gl.java`: `stubString`, and the version `current` remembers for it
     - `runtime/src/main/java/dev/apksim/gl/ShadowSimGLES20.java`: generated again
     - `scripts/gen-gles-shadows.py`: the strings' answers without a real GL
-    - `native/jnigraphics.c`: `gl_get_string`, the same strings
+    - `native/jnigraphics.c`: `gl_get_string`, the same strings, inside upstream's native GLES bridge (upstream 1121)
     - `testapks/replaced-class-fixture/src/dev/apksim/replacedfixture/GlActivity.java`: the renderer uses it
     - `testapks/replaced-class-fixture/AndroidManifest.xml`: `Gl1Activity`
     - `testapks/replaced-class-fixture/replaced-class-fixture.apk`: rebuilt from it
@@ -28,4 +28,5 @@
     - `testapks/replaced-class-fixture/src/dev/apksim/replacedfixture/Gl1Activity.java`: a renderer with an ES 1 context
 - Proof: `scripts/replaced-class-check.sh`, after `scripts/build.sh`: its GLSurfaceView cases,
   with and without `--gles on`.
-- On upstream sync: drop this change when upstream passes the proof without it.
+- On upstream sync: with a real GL the strings are the library's, with the stand-in they are `Gl.stubString`'s, in Java
+  and in native code. Drop this change when upstream passes the proof without it.

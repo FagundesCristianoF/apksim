@@ -19,11 +19,12 @@
     - `runtime/src/main/java/dev/apksim/DeviceControls.java`: rotation, `device`, `size`, dark mode and font size set
       qualifiers through `DisplayPixels`
     - `runtime/src/main/java/dev/apksim/Exits.java`: `SLOT_HELD`
-    - `runtime/src/main/java/dev/apksim/Host.java`: the first `setQualifiers`, the slot at exit
+    - `runtime/src/main/java/dev/apksim/Host.java`: the first `setQualifiers` (upstream 1140 resizes the window after it), the
+      slot at exit
     - `runtime/src/main/java/dev/apksim/HwRenderer.java`: `present` with the frame's size
     - `runtime/src/main/java/dev/apksim/Restarts.java`: a slot's name
     - `runtime/src/main/java/dev/apksim/ShadowSimUiAutomation.java`: rotation in a test
-    - `runtime/src/main/java/dev/apksim/SimRunner.java`: the first `setQualifiers`
+    - `runtime/src/main/java/dev/apksim/SimRunner.java`: the first `setQualifiers`, and `forLaunch`
     - `runtime/src/main/java/dev/apksim/SimWindow.java`: `present`, `nativePresent`
     - `runtime/src/main/java/dev/apksim/Storage.java`: `namedSlot`, `awaitSlot`, `takeSlot`, `slotName`
     - `runtime/src/main/java/org/robolectric/shadows/ShadowSimDisplayManagerGlobal.java`: `withPixels`, `sameSize`

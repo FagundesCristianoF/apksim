@@ -32,7 +32,9 @@
     - `runtime/src/main/java/dev/apksim/ShadowKnownGaps.java`: `ShadowAnnouncedWebView` is gone, `WebShadows` says it
     - `runtime/src/main/java/dev/apksim/KnownGaps.java`: the words for `webview`
     - `runtime/src/main/java/dev/apksim/ShadowSimCookieManager.java`: `Engine`, `use`, and `refresh` before the list is used
-    - `runtime/src/main/java/dev/apksim/InstallState.java`: `standInWebView` sets the package on `WebShadows`
+    - `runtime/src/main/java/dev/apksim/InstallState.java`: `standInWebView` sets the package on `WebShadows`, beside upstream's
+      `webviewupdate` service
+    - `runtime/src/main/java/dev/apksim/WebViewUpdateService.java`: its comment
     - `runtime/src/main/java/dev/apksim/Host.java`: what `settle` waits for, and `WebViews.exit`
     - `runtime/src/main/java/dev/apksim/Crashes.java`: `WebViews.exit`
     - `runtime/src/main/java/dev/apksim/Exits.java`: `WebViews.exit`

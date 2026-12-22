@@ -39,7 +39,8 @@
     - `testapks/loader-fixture/loaderfixture.c`, `testapks/loader-fixture/processorfixture.c` and the two
       `libloaderfixture.so` built from the first
     - `testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/ComposeApp.kt`, `LoaderFixture.kt`: the probe's calls
-    - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NativeLoaderTest.kt`: reads the real `os.name`
+    - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NativeLoaderTest.kt`,
+      `ProcFilesTest.kt`: read the real `os.name`
     - `docs/internals/` (nine files) and `AGENTS.md`: notes that point at the new page
     - `website/docs/devices-and-launch-options.md`, `website/pages/limitations.md`
   - New files of the fork:
@@ -58,7 +59,9 @@
     -e class dev.apksim.composeapp.RuntimeNamesTest \
     testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
   ```
-- On upstream sync: a new surface that tells of the device (a property, a `/proc` file, a shadow) takes its value from
+- On upstream sync: upstream 1140 gives every launch its screen before `attachBaseContext`; the fork keeps that in
+  `SimRunner.forLaunch`, by way of `DisplayPixels.launching` so that the pixels are exact. A test upstream adds that asks
+  `System.getProperty("os.name")` for the Mac gets "Linux" here: use `System.getProperties().getProperty`. A new surface that tells of the device (a property, a `/proc` file, a shadow) takes its value from
   `DeviceProfile` or `DeviceIdentity.properties`, not from a constant of its own. When the Android release changes, every
   fingerprint and build value in `devices.tsv` is of the old one: look them up again or mark them `unpublished`.
   Rebuild `libloaderfixture.so` with `testapks/loader-fixture/build.sh`.

@@ -70,8 +70,8 @@ not in it can come from); every other launch and every test run
 - **`--build` and `--device-profile` win**, in `DeviceIdentity.properties`, so for every surface at once. A `--build` that changes a part of
   the fingerprint takes the device's fingerprint away, unless it gives one: it names a build that is no longer the one described.
 - **A warm launch** has its own device whatever the standby booted with: the profile is read after the hand-off (`DeviceProfile.launching`).
-- **The screen** of a named device is there from attachBaseContext (`SimRunner.forLaunch`), with its exact pixels
-  (`DisplayPixels.launching`: Robolectric's own are whole dp times the density); other launches get theirs after `Application.onCreate`.
+- **The screen** is there from attachBaseContext (`SimRunner.forLaunch`), with its exact pixels (`DisplayPixels.launching`:
+  Robolectric's own are whole dp times the density), of a named device and of any other; an `--instrument` run keeps its own.
 - **The control command `device NAME`** changes the screen of the running app, not who the device is: `Build` does not change in a
   running process on a phone either.
 - **The heap** is not made smaller. `maxMemory` is the device's `heapgrowthlimit` (`heapsize` with `android:largeHeap`), and an app is told
