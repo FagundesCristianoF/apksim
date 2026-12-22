@@ -30,15 +30,17 @@ JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_DepJavaFixture_shadowedValue(J
   return 2;
 }
 
-// Must NOT run when only libdepjavaparent.so is passed to System.loadLibrary (matching ART).
+// Runs when only libdepjavaparent.so is passed to System.loadLibrary: the parent has no JNI_OnLoad, and ART looks for it
+// with dlsym(handle) too (JavaVMExt::LoadNativeLibrary), which searches the libraries the parent needs. Again for the
+// child's own load.
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
   JNIEnv *env;
   if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
   jclass c = (*env)->FindClass(env, "dev/apksim/composeapp/DepJavaFixture");
   if (!c) return JNI_ERR;
-  jfieldID f = (*env)->GetStaticFieldID(env, c, "childOnLoadRan", "Z");
+  jfieldID f = (*env)->GetStaticFieldID(env, c, "childOnLoads", "I");
   if (!f) return JNI_ERR;
-  (*env)->SetStaticBooleanField(env, c, f, JNI_TRUE);
+  (*env)->SetStaticIntField(env, c, f, (*env)->GetStaticIntField(env, c, f) + 1);
   return JNI_VERSION_1_6;
 }
 #elif defined(OTHER)
@@ -68,6 +70,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
 }
 #elif defined(REGUSER)
 int depjava_reg_helper(void);
+
+// So that reg's does not run again for this library's load, and register what a wrong binding took away.
+JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) { return JNI_VERSION_1_6; }
 
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_DepJavaFixture_regUserValue(JNIEnv *env, jclass c) {
   return depjava_reg_helper() + 1;
