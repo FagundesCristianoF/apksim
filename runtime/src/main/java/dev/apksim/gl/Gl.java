@@ -54,13 +54,27 @@ public final class Gl {
     return o;
   }
 
+  /** The folder {@link #load} took its library from. */
+  private static volatile Path loadedFrom;
+
   /**
-   * The folder with a GLES library's two files (ANGLE's libEGL and libGLESv2 on a Mac), or null: {@code
-   * -Dapksim.gles.dir} or APKSIM_GLES_DIR, the runtime's own {@code gles} folder, then the Android SDK emulator's. Also
-   * what native code's EGL binds to (dev.apksim.NativeWindows); {@code --gles off} leaves both without one.
+   * The folder of the GLES library native code's EGL binds to (dev.apksim.NativeWindows), or null: the one the Java
+   * bindings loaded, as the two share its display, else the first of {@link #libraryDirs}.
    */
   public static Path libraryDir() {
-    if ("false".equals(System.getProperty("apksim.gles"))) return null;
+    Path loaded = loadedFrom;
+    if (loaded != null) return loaded;
+    List<Path> dirs = libraryDirs();
+    return dirs.isEmpty() ? null : dirs.get(0);
+  }
+
+  /**
+   * The folders with a GLES library's two files (ANGLE's libEGL and libGLESv2 on a Mac), best first: {@code
+   * -Dapksim.gles.dir} or APKSIM_GLES_DIR, the runtime's own {@code gles} folder, then the Android SDK emulator's.
+   * None with {@code --gles off}.
+   */
+  private static List<Path> libraryDirs() {
+    if ("false".equals(System.getProperty("apksim.gles"))) return List.of();
     boolean mac = System.getProperty("os.name", "").toLowerCase().contains("mac");
     List<Path> dirs = new ArrayList<>();
     // The launcher passes both on every launch (empty when unset): a standby's own environment is an earlier launch's.
@@ -71,13 +85,9 @@ public final class Gl {
         System.getProperty("user.home") + (mac ? "/Library/Android/sdk" : "/Android/Sdk")}) {
       if (sdk != null && !sdk.isEmpty()) dirs.add(Path.of(sdk, "emulator", "lib64", "gles_angle"));
     }
-    for (Path d : dirs) {
-      if (Files.isRegularFile(d.resolve(mac ? "libEGL.dylib" : "libEGL.so"))
-          && Files.isRegularFile(d.resolve(mac ? "libGLESv2.dylib" : "libGLESv2.so"))) {
-        return d;
-      }
-    }
-    return null;
+    dirs.removeIf(d -> !Files.isRegularFile(d.resolve(mac ? "libEGL.dylib" : "libEGL.so"))
+        || !Files.isRegularFile(d.resolve(mac ? "libGLESv2.dylib" : "libGLESv2.so")));
+    return dirs;
   }
 
   private static boolean load() {
@@ -87,12 +97,12 @@ public final class Gl {
     String eglName = mac ? "libEGL.dylib" : "libEGL.so";
     String glesName = mac ? "libGLESv2.dylib" : "libGLESv2.so";
     Arena global = Arena.global();
-    Path d = libraryDir();
-    if (d != null) {
+    for (Path d : libraryDirs()) {
       if (mac) Native.beforeAngle();
       try {
         egl = SymbolLookup.libraryLookup(d.resolve(eglName), global);
         gles = SymbolLookup.libraryLookup(d.resolve(glesName), global);
+        loadedFrom = d;
         System.err.println("[apksim] GLES: " + d);
         return true;
       } catch (RuntimeException e) {

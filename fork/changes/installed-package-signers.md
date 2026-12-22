@@ -17,7 +17,8 @@
   - Upstream files changed:
     - `runtime/src/main/java/dev/apksim/health/ShadowSimPackageManager.java`: the signers
     - `runtime/src/main/java/dev/apksim/InstallState.java`: no empty `signatures` for the stand-in browser
-    - `scripts/crossapp-check.py`: the peer's signer
+    - `scripts/crossapp-check.py`: the peer's signer, and a scroll to "Bind a private one", which that line and
+      upstream's own new lines (1061) push below the fold
     - `testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/CrossAppActivity.kt`: the line it reads
     - `docs/internals/mac-window.md`, `docs/internals/robolectric-overrides.md`
   - New files of the fork:

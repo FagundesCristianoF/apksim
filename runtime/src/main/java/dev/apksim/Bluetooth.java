@@ -4,6 +4,7 @@ import android.app.Application;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.content.AttributionSource;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -151,7 +152,7 @@ public final class Bluetooth {
   }
 
   /** Switches the adapter (see switchTo), from any thread. */
-  static void set(Application app, boolean want) {
+  static void set(Context app, boolean want) {
     synchronized (LOCK) {
       switchTo(app, want);
     }
@@ -163,7 +164,7 @@ public final class Bluetooth {
    * bluetooth_on is set to [want] even when the adapter is in that state already (it may have been written behind the
    * adapter's back). Under LOCK; the caller flushes after releasing it.
    */
-  private static void switchTo(Application app, boolean want) {
+  private static void switchTo(Context app, boolean want) {
     BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
     ShadowBluetoothAdapter s = Shadow.extract(a);
     int now = a.getState();
@@ -189,7 +190,7 @@ public final class Bluetooth {
    * the one left. Not under LOCK: Robolectric's Settings.Global.putInt calls the setting's observers on the writing
    * thread (a handler-less ContentObserver at once), and one that waits for a thread switching the adapter deadlocked.
    */
-  private static void writeSetting(Application app, boolean value) {
+  private static void writeSetting(Context app, boolean value) {
     pending.add(() -> Settings.Global.putInt(app.getContentResolver(), Settings.Global.BLUETOOTH_ON, value ? 1 : 0));
   }
 
@@ -251,7 +252,7 @@ public final class Bluetooth {
     }
 
     private static AttributionSource source() {
-      return RuntimeEnvironment.getApplication().getAttributionSource();
+      return PermissionGuards.context().getAttributionSource();
     }
 
     private static void connect(String op) {
@@ -266,7 +267,7 @@ public final class Bluetooth {
     @Override
     protected boolean enable() {
       connect("enable");
-      set(RuntimeEnvironment.getApplication(), true);
+      set(PermissionGuards.context(), true);
       return true;
     }
 
@@ -274,7 +275,7 @@ public final class Bluetooth {
     @Override
     protected boolean disable() {
       connect("disable");
-      set(RuntimeEnvironment.getApplication(), false);
+      set(PermissionGuards.context(), false);
       return true;
     }
 

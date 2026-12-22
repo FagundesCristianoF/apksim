@@ -421,10 +421,15 @@ def main():
         else:
             fail("the 10,000 calls did not finish")
 
-        app.ctl("tap-text Bind a private one")
+        # The answers above wrap, which pushes this button below the fold: scroll it in, keeping the answers in sight.
+        app.ctl("drag 411 1200 411 900")
+        app.ctl("settle")
+        r = app.ctl("tap-text Bind a private one")
         app.ctl("settle")
         ev = app.next_event(2)
-        if ev:
+        if not r.startswith("tapped"):
+            fail(f"tap-text Bind a private one: {r}")
+        elif ev:
             fail(f"a bind to a service that is not exported reached the system: {ev[:2]}")
         elif not app.shows("private service: refused"):
             fail("a bind to a service that is not exported was not refused")

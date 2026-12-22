@@ -29,10 +29,7 @@ public final class PermissionGuards {
   private static volatile boolean telephonyShadowsReady;
 
   static boolean granted(String permission) {
-    // Before the app exists (the install's grants, InstallState.beforeApplication) the grants are there already: they
-    // are kept by process and user, so the system context answers the same.
-    Application app = app();
-    android.content.Context context = app != null ? app : RuntimeEnvironment.systemContext;
+    android.content.Context context = context();
     if (context == null) return false;
     return context.checkPermission(permission, Process.myPid(), Process.myUid()) == PackageManager.PERMISSION_GRANTED;
   }
@@ -133,12 +130,12 @@ public final class PermissionGuards {
     new ShadowCarrierConfigManager().setReadPhoneStatePermission(phoneState);
   }
 
-  static int targetSdk() {
+  public static int targetSdk() {
     android.content.pm.ApplicationInfo info = info();
     return info != null ? info.targetSdkVersion : 37;
   }
 
-  static String packageName() {
+  public static String packageName() {
     android.content.pm.ApplicationInfo info = info();
     return info != null ? info.packageName : null;
   }
@@ -175,6 +172,15 @@ public final class PermissionGuards {
   static void needPhoneAccount() {
     if (targetSdk() < 31) return;
     need(Manifest.permission.READ_PHONE_NUMBERS);
+  }
+
+  /**
+   * Who asks about permissions: the app, or the system context before it is made. The grants (the install's,
+   * InstallState.beforeApplication) are there already then, and kept by process and user, so it answers the same.
+   */
+  public static android.content.Context context() {
+    Application app = app();
+    return app != null ? app : RuntimeEnvironment.systemContext;
   }
 
   /** The app, or null before it is made. Not getApplication(), which makes it, and is asked here while it is being made. */

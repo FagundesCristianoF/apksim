@@ -13,7 +13,7 @@
     too; the package manager answers about the app's own package before its Application is attached, or made.
   - Upstream's permission checks (upstream 1060) answer before the Application is made, by its grants, and never make it:
     `RuntimeEnvironment.getApplication()` there recursed until the stack ended, in every test after the first one that used
-    telephony.
+    telephony, and made a second Application when the first's constructor asked the Bluetooth adapter.
   - Test runs and a standby's warm-up take no slot.
 - Touches:
   - Upstream files changed:
@@ -22,7 +22,9 @@
     - `runtime/src/main/java/dev/apksim/SlotDevice.java`: what needs the Application is `applicationMade`
     - `runtime/src/main/java/dev/apksim/TestActivities.java`: calls it before `onCreate`
     - `runtime/src/main/java/dev/apksim/InstallState.java`: what an install leaves is `beforeApplication`; a test's seeds, in two calls
-    - `runtime/src/main/java/dev/apksim/PermissionGuards.java`: `granted`, `targetSdk` and `packageName` before the app
+    - `runtime/src/main/java/dev/apksim/PermissionGuards.java`: `context`, `granted`, `targetSdk` and `packageName` before the app
+    - `runtime/src/main/java/dev/apksim/Bluetooth.java`: the adapter's checks and `enable`/`disable` ask `PermissionGuards.context()`
+    - `runtime/src/main/java/dev/apksim/ble/Ble.java`: `app`, `target` and `neverForLocation`, the same
     - `runtime/src/main/java/dev/apksim/MediaStoreProvider.java`: the same for the storage of a test's setup
     - `runtime/src/main/java/dev/apksim/DataSeeds.java`: a comment
     - `runtime/src/main/java/dev/apksim/SysFiles.java`: a comment
@@ -36,6 +38,8 @@
     - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/AndroidIdTest.kt`: the id in `attachBaseContext`
     - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/InstallPermissionsTest.kt`: the app's own
       package before it is attached; telephony with a granting install, in two tests
+    - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/BluetoothTest.kt`: the adapter asked in an
+      Application's constructor
     - `runtime/src/main/java/dev/apksim/health/ShadowSimPackageManager.java`: knows the app's package without its
       Application
     - `runtime/src/main/java/dev/apksim/SdcardSeeds.java`: a comment
@@ -53,6 +57,8 @@
   A=testapks/composeapp/app/build/outputs/apk
   python3 scripts/instrument.py $A/debug/app-debug.apk $A/androidTest/debug/app-debug-androidTest.apk --grant-permissions \
     -e permissions grant -e class dev.apksim.composeapp.InstallPermissionsTest
+  python3 scripts/instrument.py $A/debug/app-debug.apk $A/androidTest/debug/app-debug-androidTest.apk \
+    -e class dev.apksim.composeapp.BluetoothTest
   ```
 - On upstream sync: drop this change when upstream passes the proof without it (the test app's part of it stays).
 - Depends on: #13 and #17, for changes in the same places (`ShadowSimPackageManager.java`, `scripts/relocate-libs.java`).
