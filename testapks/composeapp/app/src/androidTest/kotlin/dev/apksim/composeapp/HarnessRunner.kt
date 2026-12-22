@@ -31,6 +31,11 @@ class HarnessRunner : AndroidJUnitRunner() {
 
 /** The test Application HarnessRunner asks for: the app's own, with a test's additions. */
 class HarnessTestApplication : ComposeApp() {
+  init {
+    if (dataBytesAtConstruction == null) dataBytesAtConstruction = android.os.StatFs("/data").totalBytes
+    onNextConstructor?.also { onNextConstructor = null }?.invoke()
+  }
+
   // Shapes AppCallbacksConformanceTest checks: a register method that forwards to super, a listener registered in
   // attachBaseContext, and one object every onCreate registers (on a device each runs once, on one Application).
   override fun registerActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) =
@@ -74,6 +79,12 @@ class HarnessTestApplication : ComposeApp() {
 
   companion object {
     @Volatile var created = false
+
+    /** The size of /data as the first Application's constructor read it, before the system knew one (DeviceStateTest). */
+    @Volatile var dataBytesAtConstruction: Long? = null
+
+    /** Run once in the next test's Application's constructor (RadiosTest). */
+    @Volatile var onNextConstructor: (() -> Unit)? = null
 
     /** Run once at the next test's Application.onCreate (a test run's new Application per test; AppCallbacksConformanceTest). */
     @Volatile var onNextCreate: ((HarnessTestApplication) -> Unit)? = null
