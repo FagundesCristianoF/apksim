@@ -15,6 +15,7 @@
 #include <glob.h>
 #include <grp.h>
 #include <ifaddrs.h>
+#include <jni.h>
 #include <langinfo.h>
 #include <libgen.h>
 #include <limits.h>
@@ -547,6 +548,28 @@ static const char *check_threads(void) {
   for (int i = 0; i < 200 && lists("/proc/self/task", tid) == 1; i++) usleep(5000);  // the kernel lets go of it a moment later
   if (lists("/proc/self/task", tid) == 1) FAIL("an ended thread, %ld, is still listed", tid);
   return NULL;
+}
+static void *names_the_other(void *other) {
+  return (void *)(long)pthread_setname_np(*(pthread_t *)other, "proc-by-other");
+}
+// Of the names a thread is given, by another and then by Java code of its own, the last is the one it has. On a Java thread, not the main one.
+const char *check_java_names_last(JNIEnv *env) {
+  pthread_t me = pthread_self(), t;
+  void *named = NULL;
+  char name[16] = "", own[16] = "";
+  jclass c = (*env)->FindClass(env, "java/lang/Thread");
+  jobject thread = (*env)->CallStaticObjectMethod(env, c, (*env)->GetStaticMethodID(env, c, "currentThread", "()Ljava/lang/Thread;"));
+  jmethodID set = (*env)->GetMethodID(env, c, "setName", "(Ljava/lang/String;)V");
+  if (pthread_create(&t, NULL, names_the_other, &me) || pthread_join(t, &named) || named) FAIL("naming a Java thread: %ld", (long)named);
+  const char *other = thread_is(gettid(), "proc-by-other");
+  if (other) return other;
+  (*env)->CallVoidMethod(env, thread, set, (*env)->NewStringUTF(env, "proc-by-java"));
+  const char *java = thread_is(gettid(), "proc-by-java");
+  pthread_getname_np(me, name, sizeof name);
+  prctl(PR_GET_NAME, own, 0L, 0L, 0L);
+  if (java) return java;
+  if (strcmp(name, "proc-by-java") || strcmp(own, name)) FAIL("named by Java last, a thread is \"%s\" and \"%s\"", name, own);
+  return "ok";
 }
 const char *check_proc_lists(const char *folder) {
   const char *bad = check_limits();

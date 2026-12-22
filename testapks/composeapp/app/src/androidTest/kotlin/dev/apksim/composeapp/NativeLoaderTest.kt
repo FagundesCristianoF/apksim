@@ -437,6 +437,13 @@ class NativeLoaderTest {
   // listed, read and opened again, and the threads by the numbers gettid gives.
   @Test fun aLibraryReadsItsLimitsOpenFilesAndThreadsInProc() = assertEquals("ok", libc("procLists"))
 
+  // A thread that native code named from another, which macOS cannot do itself, and that Java's setName then names.
+  @Test fun aThreadHasTheNameItWasGivenLast() {
+    var said = ""
+    kotlin.concurrent.thread { said = libc("javaNames") }.join()
+    assertEquals("ok", said)
+  }
+
   @Test fun filesAndSocketsTransferAsOnAndroid() = assertEquals("ok", libc("transfers"))
 
   // What cpuinfo (ONNX Runtime, XNNPACK, PyTorch) reads as its library loads, and gives up without: the processors'

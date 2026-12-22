@@ -323,8 +323,9 @@ static void comm_of(const char *name, char *out) {
 
 #ifdef __APPLE__
 // macOS lets a thread name only itself, where Android lets any thread of the process name another (a creator its worker):
-// the names given that way are kept here, by macOS's id, until the thread names itself or has ended.
-static struct named { uint64_t id; struct named *next; char name[16]; } *named;  // under proc_lock
+// the names given that way are kept here, by macOS's id, until the thread names itself or has ended. Java's
+// Thread.setName does not pass here: a name counts while the thread's own ([host]) is the one it had when this one was given.
+static struct named { uint64_t id; struct named *next; char name[16], host[MAXTHREADNAMESIZE]; } *named;  // under proc_lock
 
 /** Keeps [name] for thread [id], NULL for none, and forgets those of threads that have ended. */
 static void keep_name(uint64_t id, const char *name) {
@@ -333,8 +334,11 @@ static void keep_name(uint64_t id, const char *name) {
     if (n->id != id && proc_pidinfo(getpid(), PROC_PIDTHREADID64INFO, n->id, &t, sizeof t) == (int)sizeof t) at = &n->next;
     else *at = n->next, free(n);
   }
-  struct named *n = name ? malloc(sizeof *n) : NULL;
+  struct proc_threadinfo now;
+  if (!name || proc_pidinfo(getpid(), PROC_PIDTHREADID64INFO, id, &now, sizeof now) != (int)sizeof now) return;
+  struct named *n = malloc(sizeof *n);
   if (!n) return;
+  memcpy(n->host, now.pth_name, sizeof n->host);
   n->id = id, n->next = named;
   snprintf(n->name, sizeof n->name, "%s", name);
   named = n;
@@ -399,7 +403,7 @@ static void thread_comm(long long tid, const struct proc_threadinfo *t, char *ou
   char name[MAXTHREADNAMESIZE + 1];
   snprintf(name, sizeof name, "%.*s", MAXTHREADNAMESIZE, t->pth_name);
   const char *n = strncmp(name, "Java: ", 6) ? name : name + 6;  // HotSpot's, for a debugger
-  for (const struct named *k = named; k; k = k->next) if (k->id == (uint64_t)tid) n = k->name;
+  for (const struct named *k = named; k; k = k->next) if (k->id == (uint64_t)tid && !strncmp(k->host, t->pth_name, sizeof k->host)) n = k->name;
   if (tid == getpid() || !*n) snprintf(out, 16, "%s", app_comm);
   else comm_of(n, out);
 }

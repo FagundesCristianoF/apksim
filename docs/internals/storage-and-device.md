@@ -89,7 +89,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     Android main thread, as on a device (`myTid() == myPid()`). Before, `myTid` was the number Java gave the thread, `Os.gettid` 0, and native code had a third. In the Linux image they are the kernel's ids now,
     the main thread's too, which there is not the process's first. Robolectric keeps thread priorities by id, so `ShadowSimProcess` hands it these; logcat's lines have them too. A thread's name is the one
     Java or native code (`pthread_setname_np`, `prctl(PR_SET_NAME)`, which did nothing) gave it, cut to 15 characters as ART does it, or the process's; its faults, and its start but for the main thread's, are 0.
-    macOS lets a thread name only itself, so a name native code gives another thread is kept in the library (`apksim_name_thread`), where `pthread_getname_np` and `prctl(PR_GET_NAME)` find it too.
+    macOS lets a thread name only itself, so a name native code gives another thread is kept in the library (`apksim_name_thread`), where `pthread_getname_np` and `prctl(PR_GET_NAME)` find it too,
+    until the thread names itself, in native code or with Java's `Thread.setName` (seen by the name macOS has for it having changed since, so not when Java gives it that same name again). A name Java gives a thread other than its own, or the main thread, is Java's only: HotSpot names just the calling thread, and the main thread's name here is the process's.
     `/proc/TID` is found as Linux finds it, though not listed: the process's folder, with the thread's id, name and state in its `stat`, `status` and `comm` (and, unlike `task/TID/stat`, the process's CPU times).
     `/proc/thread-self` is not there.
   - `fd` (issue 1095; "Open files"): `/proc/self/fd/N`, which an app hands a library that takes a file name, leads to what descriptor N has open: `readlink`, `stat`, `lstat`,
@@ -104,7 +105,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - The library knows the app's folders from just before its first code (`DevicePaths.foldersAreMade`): Robolectric's temp folder, which holds the data folder, and `java.io.tmpdir`. Its APKs
     are named only once the Application is attached; until then reading the link of one by its number is EACCES.
   - `Os.readlink` answered null for any path (no shadow): it reads links now (`LocalSockets.ShadowSimLinux`). `Os.stat` and `Os.lstat` in `/proc` say what native code's do; elsewhere they are
-    Robolectric's, from `java.io.File`: a link looks like what it leads to, and a missing file throws nothing. `Os.fstat` of a descriptor has no real mode or size.
+    Robolectric's, from `java.io.File`: a link looks like what it leads to, and a missing file throws nothing. `Os.fstat` of a descriptor has no real mode or size. That is not `/proc`'s fault but the same calls' for any file, and native code's `stat` and `fstat` are right there; not changed with issue 1095.
   - On Linux the kernel's `stat`, `status` and `comm`, with the app's name, uid and start put in, and only for the JDK's opens: native code and the
     JVM (`ProcessHandle` uses `fopen`) go on reading the kernel's.
   - Field 22 of `stat`, the start, is in ticks of 1/100 s (`Os.sysconf(_SC_CLK_TCK)`, which answered -1, as the page size and the processor
