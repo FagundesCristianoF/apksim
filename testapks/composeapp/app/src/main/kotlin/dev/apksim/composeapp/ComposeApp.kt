@@ -195,6 +195,9 @@ open class ComposeApp : Application() {
       try { java.io.RandomAccessFile(java.io.File("/proc/self/$name"), "r").use { it.readLine() } } catch (e: java.io.IOException) { null }
     /** /proc/self/stat and cmdline in this class's static initializer, before there is an Application (ProcFilesTest). */
     val statAtClassInit: String? = readProc("stat")
+
+    /** What this class's static initializer finds of the app, as a protected app's reads it there: no Context yet. */
+    val boundAtClassInit: String = BoundApp.describe()
     val cmdlineAtClassInit: String? = readProc("cmdline")
     /** Build.SUPPORTED_ABIS in attachBaseContext, where a native library loader picks its ABI (DeviceAbiTest). */
     @Volatile var abisAtAttach: List<String>? = null
