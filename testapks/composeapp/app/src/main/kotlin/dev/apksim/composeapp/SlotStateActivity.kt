@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,7 +35,10 @@ import java.io.File
 class SlotStateActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: android.os.Bundle?) {
     super.onCreate(savedInstanceState)
-    setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
+    // Small text: slot-check.sh reads every line from the screen, at a font scale of 1.3 too.
+    setContent {
+      MaterialTheme { Surface(Modifier.fillMaxSize()) { ProvideTextStyle(MaterialTheme.typography.bodySmall) { Screen() } } }
+    }
   }
 
   @Composable
@@ -48,6 +52,11 @@ class SlotStateActivity : ComponentActivity() {
       Text("Slot state", style = MaterialTheme.typography.titleLarge)
       Text("at app start: ${ComposeApp.slotAtCreate}")
       Text("own data at app start: ${ComposeApp.dataAtCreate}")
+      // The same in attachBaseContext, and a file it wrote: how often it had run in this data folder.
+      Text("at attach: ${ComposeApp.slotAtAttach}")
+      Text("own data at attach: ${ComposeApp.dataAtAttach}")
+      Text("installed, at attach: ${ComposeApp.installAtAttach}")
+      Text("starts: ${ComposeApp.startsAtAttach} at attach, ${starts(this@SlotStateActivity)} now")
       Text("now: $now")
       Text("typed: $typed")
       Text("storage: ${storage()}")
@@ -131,13 +140,6 @@ class SlotStateActivity : ComponentActivity() {
     "failed: ${e.message}"
   }
 
-  /** The first line of /sys/devices/apksim-test/state through FileReader, "missing" without it. */
-  private fun sysfs(): String = try {
-    java.io.FileReader("/sys/devices/apksim-test/state").useLines { it.firstOrNull() ?: "empty" }
-  } catch (e: java.io.FileNotFoundException) {
-    "missing"
-  }
-
   /** /proc/self/stat as the app start read it (ComposeApp's static initializer and attachBaseContext), one answer if they agree. */
   private fun proc() = listOf(ComposeApp.statAtClassInit, ComposeApp.statAtAttach).map(::proc).distinct().joinToString(" / ")
 
@@ -169,15 +171,8 @@ class SlotStateActivity : ComponentActivity() {
     val ownState = own?.let {
       Environment.getExternalStorageState(it) + if (Environment.isExternalStorageEmulated(it)) " emulated" else ""
     }
-    // All-files access (API 30+): false for an app nobody granted it, as on a device; reading it threw
-    // ArrayIndexOutOfBoundsException while the framework's list of external storage folders was empty.
-    val manager = try {
-      if (android.os.Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager().toString() else "n/a"
-    } catch (e: RuntimeException) {
-      e.javaClass.simpleName
-    }
     return "${Environment.getExternalStorageState()}, Download ${if (inside) "inside" else "outside"} /sdcard, " +
-        "app folder $ownState, manager $manager"
+        "app folder $ownState, manager ${manager()}"
   }
 
   companion object {
@@ -185,6 +180,7 @@ class SlotStateActivity : ComponentActivity() {
     const val SEED = "apksim_slot_seed"
     const val FILE = "apksim-slot-check.txt"
     const val DOWNLOAD = "apksim-slot-saved.txt"
+    const val STARTS = "apksim-starts.txt"
     const val INT = "apksim_slot_int"
     const val LONG = "apksim_slot_long"
     const val FLOAT = "apksim_slot_float"
@@ -236,6 +232,40 @@ class SlotStateActivity : ComponentActivity() {
       val pref = context.getSharedPreferences("apksim-seed", Context.MODE_PRIVATE).getString("source", null)
       val file = File(context.filesDir, "apksim-seed.txt").takeIf { it.exists() }?.readText() ?: "missing"
       return "pref=$pref file=$file"
+    }
+
+    /** Adds one start of the app to the file that counts them, and answers how many it has. */
+    fun countStart(context: Context): Int {
+      val n = starts(context) + 1
+      File(context.filesDir, STARTS).writeText("$n")
+      return n
+    }
+
+    /** The starts [countStart] counted in the app's data folder. */
+    fun starts(context: Context): Int = File(context.filesDir, STARTS).takeIf { it.exists() }?.readText()?.toInt() ?: 0
+
+    /** The first line of /sys/devices/apksim-test/state through FileReader, "missing" without it. */
+    private fun sysfs(): String = try {
+      java.io.FileReader("/sys/devices/apksim-test/state").useLines { it.firstOrNull() ?: "empty" }
+    } catch (e: java.io.FileNotFoundException) {
+      "missing"
+    }
+
+    // All-files access (API 30+): false for an app nobody granted it, as on a device; reading it threw
+    // ArrayIndexOutOfBoundsException while the framework's list of external storage folders was empty.
+    private fun manager(): String = try {
+      if (android.os.Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager().toString() else "n/a"
+    } catch (e: RuntimeException) {
+      e.javaClass.simpleName
+    }
+
+    /** What the app has from being installed (its ANDROID_ID, a normal permission, no all-files access), and [sysfs]. */
+    @android.annotation.SuppressLint("HardwareIds")
+    fun describeInstall(context: Context): String {
+      val id = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+      val granted = context.checkSelfPermission(android.Manifest.permission.INTERNET) ==
+          android.content.pm.PackageManager.PERMISSION_GRANTED
+      return "id=${if (id == null) "missing" else "${id.length} digits"} internet=$granted manager=${manager()} sysfs=${sysfs()}"
     }
 
     /** The slot's Settings.Global values and the /sdcard file, as "setting=... seed=... sdcard=...". */
