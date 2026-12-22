@@ -89,6 +89,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     Android main thread, as on a device (`myTid() == myPid()`). Before, `myTid` was the number Java gave the thread, `Os.gettid` 0, and native code had a third. In the Linux image they are the kernel's ids now,
     the main thread's too, which there is not the process's first. Robolectric keeps thread priorities by id, so `ShadowSimProcess` hands it these; logcat's lines have them too. A thread's name is the one
     Java or native code (`pthread_setname_np`, `prctl(PR_SET_NAME)`, which did nothing) gave it, cut to 15 characters as ART does it, or the process's; its faults, and its start but for the main thread's, are 0.
+    macOS lets a thread name only itself, so a name native code gives another thread is kept in the library (`apksim_name_thread`), where `pthread_getname_np` and `prctl(PR_GET_NAME)` find it too.
+    `/proc/TID` is found as Linux finds it, though not listed: the process's folder, with the thread's id, name and state in its `stat`, `status` and `comm` (and, unlike `task/TID/stat`, the process's CPU times).
+    `/proc/thread-self` is not there.
   - `fd` (issue 1095; "Open files"): `/proc/self/fd/N`, which an app hands a library that takes a file name, leads to what descriptor N has open: `readlink`, `stat`, `lstat`,
     `realpath` and opening it (again, from its start; a deleted file and a pipe are the same open file as before, a socket ENXIO), read or write as the file or the
     descriptor allows. The path is the one the app knows: its data folder's (not the slot's behind it), `/storage/emulated/0/...`, its APK's; `pipe:[N]`, `socket:[N]`, ` (deleted)` as Linux says them. A file that is none of the
@@ -98,7 +101,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     the kernel's folder asks `HostOs`, not whether it exists (`RemoteFds.pathOf`).
   - Both folders are links and folders in `device-proc`, brought up to date when they are listed (`proc_look`: `opendir`, `scandir`, an open of the folder, `glob` and the walks); only what changed is written. On a busy Mac, one run:
     0.4 ms for the first listing of 5 files, then 0.1; 0.8 ms for the first of 24 threads, then 0.1. A path relative to the folder's descriptor (`readlinkat(dirfd, "7")`) sees them as they were at the last listing.
-  - `Os.readlink` answered null for any path (no shadow): it reads links now (`LocalSockets.ShadowSimLinux`).
+  - The library knows the app's folders from just before its first code (`DevicePaths.foldersAreMade`): Robolectric's temp folder, which holds the data folder, and `java.io.tmpdir`. Its APKs
+    are named only once the Application is attached; until then reading the link of one by its number is EACCES.
+  - `Os.readlink` answered null for any path (no shadow): it reads links now (`LocalSockets.ShadowSimLinux`). `Os.stat` and `Os.lstat` in `/proc` say what native code's do; elsewhere they are
+    Robolectric's, from `java.io.File`: a link looks like what it leads to, and a missing file throws nothing. `Os.fstat` of a descriptor has no real mode or size.
   - On Linux the kernel's `stat`, `status` and `comm`, with the app's name, uid and start put in, and only for the JDK's opens: native code and the
     JVM (`ProcessHandle` uses `fopen`) go on reading the kernel's.
   - Field 22 of `stat`, the start, is in ticks of 1/100 s (`Os.sysconf(_SC_CLK_TCK)`, which answered -1, as the page size and the processor

@@ -59,7 +59,7 @@ class SlotStateActivity : ComponentActivity() {
       Text("sysfs: $sysfs")
       Text("proc: ${proc()}")
       Text("processors: ${processors()}")
-      Text("open files: own ${openFile(filesDir)}, sdcard ${openFile(getExternalFilesDir(null)!!)}")
+      Text("open files: own ${ComposeApp.openFileAtClassInit.takeIf { it != "named" } ?: openFile(filesDir)}, sdcard ${openFile(getExternalFilesDir(null)!!)}")
       Button(onClick = { sysfs = sysfs() }, Modifier.testTag("reread")) { Text("Reread") }
       Text("font scale: ${resources.configuration.fontScale}")
       Button(onClick = {

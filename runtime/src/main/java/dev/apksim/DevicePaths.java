@@ -46,6 +46,14 @@ public final class DevicePaths {
     process(name, true);
   }
 
+  /**
+   * Before the first code of the app's runs (Robolectric attaches the system's Application, just after it made this
+   * test's or instance's folder): what the app opens from its static initializer on is in there or in java.io.tmpdir.
+   */
+  static void foldersAreMade() {
+    if (servesProc()) folders(null, java.util.List.of());
+  }
+
   /** The Application is about to be attached: puts right what its manifest did not say at the start, and names its folders. */
   static void processIs(String name, android.content.pm.ApplicationInfo app) {
     if (!name.equals(process) || android.os.Process.myUid() != processUid) process(name, false);
@@ -53,8 +61,12 @@ public final class DevicePaths {
     java.util.ArrayList<String> apks = new java.util.ArrayList<>();
     if (app.sourceDir != null) apks.add(app.sourceDir);
     if (app.splitSourceDirs != null) apks.addAll(java.util.Arrays.asList(app.splitSourceDirs));
+    folders(app.dataDir, apks);
+  }
+
+  private static void folders(String data, java.util.List<String> apks) {
     try {
-      nativeFolders(app.dataDir, org.robolectric.RuntimeEnvironment.getTempDirectory().getBasePath().toString(),
+      nativeFolders(data, org.robolectric.RuntimeEnvironment.getTempDirectory().getBasePath().toString(),
           System.getProperty("java.io.tmpdir"), apks.toArray(new String[0]));
     } catch (UnsatisfiedLinkError e) {
       // a library from before this: /proc has no fd

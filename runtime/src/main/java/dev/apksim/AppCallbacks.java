@@ -265,6 +265,8 @@ final class AppCallbacks {
         ShadowApplication.setProcessName(process);
         org.robolectric.shadows.ShadowProcess.setProcessName(process);
         DevicePaths.processIs(process, context.getApplicationInfo());
+      } else if ("android".equals(context.getPackageName())) {
+        DevicePaths.foldersAreMade();
       }
       super.callAttach(context);
     }

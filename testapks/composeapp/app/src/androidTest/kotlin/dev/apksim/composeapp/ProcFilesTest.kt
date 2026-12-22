@@ -350,6 +350,62 @@ class ProcFilesTest {
     worker.quit()
   }
 
+  /** The kernel takes the nearest priority there is: the lowest made less favorable is 20, and asking for it ended the thread. */
+  @Test
+  fun aPriorityOutOfRangeIsTheNearest() {
+    val lowest = Process.THREAD_PRIORITY_LOWEST
+    val worker = HandlerThread("proc-lowest", lowest + Process.THREAD_PRIORITY_LESS_FAVORABLE).also { it.start() }
+    worker.looper
+    assertEquals(lowest, Process.getThreadPriority(worker.threadId))
+    Process.setThreadPriority(worker.threadId, 40)
+    assertEquals(lowest, Process.getThreadPriority(worker.threadId))
+    worker.quit()
+  }
+
+  /** Linux finds a thread's own folder in /proc by its number too, though it lists only processes there. */
+  @Test
+  fun aThreadsFolderIsInProcToo() {
+    val worker = HandlerThread("proc-own-folder").also { it.start() }
+    worker.looper
+    val id = worker.threadId
+    val dir = File("/proc/$id")
+    assertTrue(dir.isDirectory && dir.name !in File("/proc").list()!!)
+    val name = File("/proc/self/task/$id/comm").readText()
+    assertEquals(name, File(dir, "comm").readText())
+    if (mac) assertEquals("proc-own-folder\n", name)
+    val stat = File(dir, "stat").readText()
+    assertTrue(stat, stat.startsWith("$id (${name.trim()}) ") && fields(stat).size == 50)
+    val status = File(dir, "status").readLines().associate { it.substringBefore(':') to it.substringAfter(':').trim() }
+    assertEquals(listOf("$id", "$pid"), listOf(status["Pid"], status["Tgid"]))
+    assertEquals(File("/proc/self/limits").readText(), File(dir, "limits").readText())
+    assertTrue(File(dir, "task").list()!!.toList().contains("$id"))
+    assertEquals("/proc/$id/stat", File(dir, "stat").canonicalPath)
+    worker.quit()
+    worker.join()
+    val deadline = System.nanoTime() + 5_000_000_000
+    while (dir.exists() && System.nanoTime() < deadline) Thread.sleep(10)
+    assertFalse("$dir is still there", dir.exists())
+  }
+
+  /** As native lstat and stat, and Files.isSymbolicLink: what code asks before it reads the link. */
+  @Test
+  fun osStatTellsALinkFromWhatItLeadsTo() {
+    val file = File(context.cacheDir, "proc-stat").also { it.writeText("0123456789") }
+    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+      val link = "/proc/self/fd/${pfd.fd}"
+      assertTrue(OsConstants.S_ISLNK(Os.lstat(link).st_mode))
+      val s = Os.stat(link)
+      assertTrue(OsConstants.S_ISREG(s.st_mode) && s.st_size == 10L)
+      assertEquals(Process.myUid(), Os.lstat(link).st_uid)
+    }
+    val pipe = ParcelFileDescriptor.createPipe()
+    if (pipe[0].fd > 2) assertTrue(OsConstants.S_ISLNK(Os.lstat("/proc/self/fd/${pipe[0].fd}").st_mode))
+    pipe.forEach { it.close() }
+    assertTrue(OsConstants.S_ISDIR(Os.stat("/proc/self/task").st_mode) && OsConstants.S_ISREG(Os.stat("/proc/self/stat").st_mode))
+    assertEquals(OsConstants.ENOENT, assertThrows(ErrnoException::class.java) { Os.stat("/proc/self/no-such-file") }.errno)
+    file.delete()
+  }
+
   /** What an app's hooking libraries would patch code by, and a Mac has no true one of, is not made up. */
   @Test
   fun thereAreNoMadeUpMaps() {

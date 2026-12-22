@@ -492,11 +492,12 @@ static const char *check_descriptors(const char *folder) {
   if (after > before + 20) FAIL("the next descriptor was %d, and is %d after 100 listings", before, after);
   return NULL;
 }
-struct worker { pthread_mutex_t lock; long tid; };
+struct worker { pthread_mutex_t lock; long tid; char own[16]; };
 static void *named_worker(void *arg) {
   struct worker *w = arg;
   pthread_setname_np(pthread_self(), "proc-other");
   prctl(PR_SET_NAME, "proc-worker", 0L, 0L, 0L);  // the other way native code names a thread
+  prctl(PR_GET_NAME, w->own, 0L, 0L, 0L);
   __atomic_store_n(&w->tid, (long)gettid(), __ATOMIC_SEQ_CST);
   pthread_mutex_lock(&w->lock);  // until the test has looked
   pthread_mutex_unlock(&w->lock);
@@ -523,7 +524,7 @@ static const char *thread_is(long tid, const char *name) {
 static const char *check_threads(void) {
   if (syscall(__NR_gettid) != gettid()) FAIL("gettid is %d, the system call %ld", gettid(), syscall(__NR_gettid));
   if (lists("/proc/self/task", gettid()) != 1) FAIL("/proc/self/task does not list this thread, %d: errno %d", gettid(), errno);
-  struct worker w = {PTHREAD_MUTEX_INITIALIZER, 0};
+  struct worker w = {PTHREAD_MUTEX_INITIALIZER, 0, ""};
   pthread_mutex_lock(&w.lock);
   pthread_t t;
   if (pthread_create(&t, NULL, named_worker, &w)) FAIL("pthread_create");
@@ -531,9 +532,17 @@ static const char *check_threads(void) {
   while (!(tid = __atomic_load_n(&w.tid, __ATOMIC_SEQ_CST))) usleep(1000);
   int listed = lists("/proc/self/task", tid);
   const char *bad = thread_is(tid, "proc-worker");
+  // A thread may name another of its process, as the one that made it does.
+  char name[16] = "";
+  int named = pthread_setname_np(t, "proc-by-other"), read = pthread_getname_np(t, name, sizeof name), too_long = pthread_setname_np(t, "sixteen letters.");
+  const char *renamed = thread_is(tid, "proc-by-other");
   pthread_mutex_unlock(&w.lock);
   pthread_join(t, NULL);
   if (bad) return bad;
+  if (strcmp(w.own, "proc-worker")) FAIL("prctl(PR_GET_NAME) says \"%s\"", w.own);
+  if (renamed) return renamed;
+  if (named || read || strcmp(name, "proc-by-other")) FAIL("another thread's name: %d, %d, \"%s\"", named, read, name);
+  if (too_long != ERANGE) FAIL("a name of 16 characters: %d", too_long);
   if (listed != 1) FAIL("/proc/self/task does not list a new thread, %ld", tid);
   for (int i = 0; i < 200 && lists("/proc/self/task", tid) == 1; i++) usleep(5000);  // the kernel lets go of it a moment later
   if (lists("/proc/self/task", tid) == 1) FAIL("an ended thread, %ld, is still listed", tid);

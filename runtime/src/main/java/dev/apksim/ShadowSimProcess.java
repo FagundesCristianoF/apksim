@@ -45,12 +45,13 @@ public class ShadowSimProcess extends ShadowProcess {
   /** Robolectric keeps priorities by thread id, and asks its own myTid for the calling thread's. */
   @Implementation
   protected static void setThreadPriority(int priority) {
-    ShadowProcess.setThreadPriority(myTid(), priority);
+    setThreadPriority(myTid(), priority);
   }
 
+  /** One outside -20 to 19 is the nearest there is, as the kernel takes it (THREAD_PRIORITY_LOWEST + LESS_FAVORABLE is 20): Robolectric's throws. */
   @Implementation
   protected static void setThreadPriority(int tid, int priority) {
-    ShadowProcess.setThreadPriority(tid == 0 ? myTid() : tid, priority);
+    ShadowProcess.setThreadPriority(tid == 0 ? myTid() : tid, Math.max(-20, Math.min(19, priority)));
   }
 
   @Implementation

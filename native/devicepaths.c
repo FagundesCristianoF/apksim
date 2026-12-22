@@ -321,6 +321,38 @@ static void comm_of(const char *name, char *out) {
   snprintf(out, 16, "%s", n > 15 && strchr(name, '.') && !strchr(name, '@') ? name + n - 15 : name);
 }
 
+#ifdef __APPLE__
+// macOS lets a thread name only itself, where Android lets any thread of the process name another (a creator its worker):
+// the names given that way are kept here, by macOS's id, until the thread names itself or has ended.
+static struct named { uint64_t id; struct named *next; char name[16]; } *named;  // under proc_lock
+
+/** Keeps [name] for thread [id], NULL for none, and forgets those of threads that have ended. */
+static void keep_name(uint64_t id, const char *name) {
+  for (struct named **at = &named, *n; (n = *at);) {
+    struct proc_threadinfo t;
+    if (n->id != id && proc_pidinfo(getpid(), PROC_PIDTHREADID64INFO, n->id, &t, sizeof t) == (int)sizeof t) at = &n->next;
+    else *at = n->next, free(n);
+  }
+  struct named *n = name ? malloc(sizeof *n) : NULL;
+  if (!n) return;
+  n->id = id, n->next = named;
+  snprintf(n->name, sizeof n->name, "%s", name);
+  named = n;
+}
+/** Native code names thread [t] of the process ([name]: at most 15 characters). The main thread's name is the process's, as in the kernel. An errno. */
+__attribute__((visibility("default"))) int apksim_name_thread(pthread_t t, const char *name) {
+  uint64_t id = 0;
+  int bad = pthread_threadid_np(t, &id), self = !bad && pthread_equal(t, pthread_self());
+  if (bad) return bad;
+  if (self) pthread_setname_np(name);
+  pthread_mutex_lock(&proc_lock);
+  if (id == main_thread) snprintf(app_comm, sizeof app_comm, "%s", name);
+  else keep_name(id, self ? NULL : name);
+  pthread_mutex_unlock(&proc_lock);
+  return 0;
+}
+#endif
+
 /** The number the calling thread has for the app, in gettid, Process.myTid and /proc/self/task: on Linux the kernel's. */
 __attribute__((visibility("default"))) long apksim_thread_id(void) {
 #ifdef __APPLE__
@@ -332,7 +364,8 @@ __attribute__((visibility("default"))) long apksim_thread_id(void) {
 #endif
 }
 
-enum { P_NONE, P_STAT, P_STATUS, P_COMM, P_STATM, P_CMDLINE, P_MEMINFO, P_CPUINFO, P_LIMITS, P_IO };
+// P_OWN_STAT: /proc/TID/stat, which has the thread's id, name and state with the process's times, as /proc/self/task/TID/stat has not.
+enum { P_NONE, P_STAT, P_OWN_STAT, P_STATUS, P_COMM, P_STATM, P_CMDLINE, P_MEMINFO, P_CPUINFO, P_LIMITS, P_IO };
 
 #ifdef __APPLE__
 /** [s] as a number written the way the kernel names a folder by it, up to its end or a '/' ([rest]); -1 when it is none. */
@@ -366,8 +399,40 @@ static void thread_comm(long long tid, const struct proc_threadinfo *t, char *ou
   char name[MAXTHREADNAMESIZE + 1];
   snprintf(name, sizeof name, "%.*s", MAXTHREADNAMESIZE, t->pth_name);
   const char *n = strncmp(name, "Java: ", 6) ? name : name + 6;  // HotSpot's, for a debugger
+  for (const struct named *k = named; k; k = k->next) if (k->id == (uint64_t)tid) n = k->name;
   if (tid == getpid() || !*n) snprintf(out, 16, "%s", app_comm);
   else comm_of(n, out);
+}
+/** The name of thread [t] of the process, as its comm has it, in [out] (16 bytes). An errno. */
+__attribute__((visibility("default"))) int apksim_thread_name(pthread_t t, char *out) {
+  uint64_t id = 0;
+  int bad = pthread_threadid_np(t, &id);
+  if (bad) return bad;
+  struct proc_threadinfo i = {0};
+  pthread_mutex_lock(&proc_lock);
+  long long tid = id == main_thread ? getpid() : (long long)id;
+  if (thread_info_of(tid, &i)) thread_comm(tid, &i, out);
+  else bad = ESRCH;
+  pthread_mutex_unlock(&proc_lock);
+  return bad;
+}
+
+/**
+ * [p] folded into [f]. Linux finds a thread's folder in /proc too, though it does not list it: /proc/TID holds what the
+ * process's own does, but for its stat, status and comm. It is written as the process's here, and [tid] says whose it was (else 0).
+ */
+static int fold_proc(const char *p, char *f, long long *tid) {
+  *tid = 0;
+  if (!fold(p, f)) return 0;
+  const char *rest;
+  struct proc_threadinfo t;
+  long long n = strncmp(f, "/proc/", 6) ? -1 : folder_number(f + 6, &rest);
+  if (n <= 0 || n == getpid() || !thread_info_of(n, &t)) return 1;
+  char me[32];
+  snprintf(me, sizeof me, "/proc/%d", (int)getpid());
+  swap_prefix(f, f, (size_t)(rest - f), me);
+  *tid = n;
+  return 1;
 }
 #endif
 
@@ -375,14 +440,20 @@ static void thread_comm(long long tid, const struct proc_threadinfo *t, char *ou
 static int proc_file(const char *p, long long *tid) {
   *tid = 0;
   if (!proc_on || !p || strncmp(p, "/proc", 5) != 0) return P_NONE;
-  char f[PATH_MAX], me[32];
+  char f[PATH_MAX];
+#ifdef __APPLE__
+  if (!fold_proc(p, f, tid)) return P_NONE;
+  const char *r = proc_own(f);
+#else
   if (!fold(p, f)) return P_NONE;
   const char *r = NULL;
+  char me[32];
   size_t n = (size_t)snprintf(me, sizeof me, "/proc/%d/", (int)getpid());
   if (!strncmp(f, "/proc/self/", 11)) r = f + 11;
   else if (!strncmp(f, me, n)) r = f + n;
+#endif
   if (r) {
-    if (!strcmp(r, "stat")) return P_STAT;
+    if (!strcmp(r, "stat")) return *tid ? P_OWN_STAT : P_STAT;
     if (!strcmp(r, "status")) return P_STATUS;
     if (!strcmp(r, "comm")) return P_COMM;
 #ifdef __APPLE__
@@ -433,7 +504,7 @@ static size_t proc_text(int file, long long tid, int java, char *o) {
   struct proc_threadinfo th = {0};
   if (tid && !thread_info_of(tid, &th)) return 0;
   int threads = 1;
-  if (file == P_STAT || file == P_STATUS || file == P_STATM) {
+  if (file == P_STAT || file == P_OWN_STAT || file == P_STATUS || file == P_STATM) {
     if (proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &t, sizeof t) == sizeof t && t.pti_threadnum > 0) threads = t.pti_threadnum;
     getrusage(RUSAGE_SELF, &u);
   }
@@ -446,15 +517,15 @@ static size_t proc_text(int file, long long tid, int java, char *o) {
   int run = tid ? th.pth_run_state : TH_STATE_RUNNING;
   const char *state = run == TH_STATE_RUNNING ? "R (running)" : run == TH_STATE_STOPPED ? "T (stopped)" : run == TH_STATE_UNINTERRUPTIBLE ? "D (disk sleep)" : "S (sleeping)";
   switch (file) {
-    case P_STAT: {
+    case P_STAT: case P_OWN_STAT: {
       errno = 0;
       int nice = getpriority(PRIO_PROCESS, 0);
       long long user = u.ru_utime.tv_sec * 100LL + u.ru_utime.tv_usec / 10000, sys = u.ru_stime.tv_sec * 100LL + u.ru_stime.tv_usec / 10000;
       long long start = java ? proc_start : proc_start_native;
-      if (tid) {  // its faults and, but for the main thread's, its start are not known
+      if (tid && tid != pid) start = 0;  // not known, as its faults are not
+      if (tid && file == P_STAT) {
         user = (long long)(th.pth_user_time / 10000000), sys = (long long)(th.pth_system_time / 10000000);
         u.ru_minflt = u.ru_majflt = 0;
-        if (tid != pid) start = 0;
       }
       n = snprintf(o, PROC_MAX,
           "%lld (%s) %c %d %d 0 0 -1 1077936448 %ld 0 %ld 0 %lld %lld 0 0 %d %d %d 0 %lld %llu %llu 18446744073709551615 "
@@ -753,7 +824,8 @@ static int fd_shown(const Folders *w, const char *path, char *out) {
 static long long proc_fd(const char *p, char *rest) {
   if (!proc_on || !p || strncmp(p, "/proc", 5)) return -1;
   char f[PATH_MAX];
-  if (!fold(p, f)) return -1;
+  long long tid;
+  if (!fold_proc(p, f, &tid)) return -1;
   const char *r = proc_own(f);
   if (!r || strncmp(r, "fd/", 3)) return -1;
   long long n = folder_number(r + 3, &r);
@@ -899,7 +971,8 @@ static void list_fds(void) {
 /** Before a call that lists the folder [p] ([walk]: that goes into folders, or takes a pattern): what changes there as it is now. */
 static void proc_look(const char *p, int walk) {
   char f[PATH_MAX];
-  if (!proc_on || !p || strncmp(p, "/proc", 5) || !fold(p, f) || !under(f, "/proc") || !proc_folder()) return;
+  long long tid;
+  if (!proc_on || !p || strncmp(p, "/proc", 5) || !fold_proc(p, f, &tid) || !under(f, "/proc") || !proc_folder()) return;
   const char *r = proc_own(f);
   if (walk || (r && (!strcmp(r, "fd") || !strcmp(r, "fd/")))) list_fds();
   if (walk || (r && (!strcmp(r, "task") || !strcmp(r, "task/")))) list_threads(walk);
@@ -908,7 +981,8 @@ static void proc_look(const char *p, int walk) {
 /** [p], a proc_path, in the folder that stands for it. */
 static const char *map_proc(const char *p, char *buf) {
   char f[PATH_MAX];
-  if (!fold(p, f)) return p;
+  long long folder;
+  if (!fold_proc(p, f, &folder)) return p;
   const char *own_file = proc_own(f), *rest;
   if (own_file && !strncmp(own_file, "fd/", 3)) {
     long long fd = folder_number(own_file + 3, &rest);
@@ -1116,6 +1190,13 @@ static char *realpath_device(char *(*real)(const char *, char *), const char *p,
     r = big;
   }
   if (device) unmap(r ? r : out);
+  long long tid = 0;
+  if (r && device && proc_path(p) && fold_proc(p, b, &tid) && tid) {  // a thread's own folder is its real path
+    char me[32], its[32];
+    size_t n = (size_t)snprintf(me, sizeof me, "/proc/%d", (int)getpid());
+    snprintf(its, sizeof its, "/proc/%lld", tid);
+    swap_prefix(r, me, n, its);
+  }
   return r;
 }
 static char *dp_realpath(const char *p, char *out) { return realpath_device(realpath, p, out); }
