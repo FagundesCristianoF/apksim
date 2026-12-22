@@ -271,6 +271,51 @@ final class AppClasses {
     return null;
   }
 
+  static {
+    dev.apksim.dex.ArtClasses.definitions(AppClasses::definitionOf);
+  }
+
+  /**
+   * The classes the loader has from this file though one it was given earlier has them too: {@code DexFile.loadClass}
+   * can name the file.
+   */
+  private final java.util.Set<String> definedPastOthers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /** This file's class ("a/b/C") is the one its loader has now. */
+  void defined(String name) {
+    ClassLoader by = resolver.get();
+    if (by == ClassLoader.getSystemClassLoader()) {
+      AppLoader.served(name, this);
+      return;
+    }
+    for (AppClasses a : LOADED_BY.getOrDefault(by, List.of())) {
+      if (a == this) return;
+      if (a.find(name) != null) {
+        definedPastOthers.add(name);
+        return;
+      }
+    }
+  }
+
+  /** Where a loaded class of the app's was defined, by the loader that defined it, or null: not from a DEX file. */
+  private static dev.apksim.dex.Hierarchy.Definition definitionOf(Class<?> c) {
+    ClassLoader by = c.getClassLoader();
+    String name = c.getName().replace('.', '/');
+    if (!INSTALLED.isEmpty() && INSTALLED.get(0).loader == by) {
+      // A file an app put ahead of its APK can have replaced the APK's class of this name.
+      AppClasses added = AppLoader.servedBy(name);
+      return added != null ? added.definition(name) : installedDefinition(name);
+    }
+    List<AppClasses> all = by instanceof LiveInstrumentation.Loader i ? i.classes() : LOADED_BY.get(by);
+    if (all == null) return null;
+    AppClasses from = null;
+    for (AppClasses a : all) {
+      if (a.definedPastOthers.contains(name)) return a.definition(name);
+      if (from == null && a.find(name) != null) from = a;
+    }
+    return from == null ? null : from.definition(name);
+  }
+
   static void onFirstFrame() {
     firstFrame = true;
     AppClasses a = activeApp;
@@ -795,6 +840,11 @@ final class AppClasses {
     return hierarchy.enumConstant(cls, field, fieldType);
   }
 
+  /** Whether a class of the app lists another as its member, or null; found as {@link #shape} finds a class. */
+  private Boolean listsMember(String cls, String member) {
+    return hierarchy.listsMember(cls, member);
+  }
+
   private final dev.apksim.dex.Hierarchy hierarchy = dev.apksim.dex.Hierarchy.of(this::definition);
 
   /** Where a class is defined, for {@link #hierarchy}: this thread's view of its DEX file and its index there. */
@@ -813,8 +863,8 @@ final class AppClasses {
 
   /**
    * The cache's key for a hierarchy question: {@code NUL class NUL method descriptor}, or {@code NUL enum NUL field:type} for
-   * the name of the constant a field holds; the same with a NUL after it
-   * holds the next bits of the answer's hash ({@link #shapeAnswer}).
+   * the name of the constant a field holds, or {@code NUL class NUL ;member} for whether it lists the member; the same with
+   * a NUL after it holds the next bits of the answer's hash ({@link #shapeAnswer}).
    */
   private static final char HIERARCHY = '\0';
 
@@ -841,7 +891,10 @@ final class AppClasses {
     String rest = question.substring(sep + 1);
     int paren = rest.indexOf('(');
     String answer;
-    if (paren < 0) {
+    if (rest.startsWith(";")) {
+      Boolean lists = listsMember(cls, rest.substring(1));
+      answer = lists == null ? null : lists.toString();
+    } else if (paren < 0) {
       int colon = rest.indexOf(':');
       answer = enumConstant(cls, rest.substring(0, colon), rest.substring(colon + 1));
     } else {
@@ -1046,6 +1099,12 @@ final class AppClasses {
           if (cls.startsWith("java/")) return null; // most annotations' own: never an app's class
           asked(cls, field + ":" + fieldType);
           return AppClasses.this.enumConstant(cls, field, fieldType);
+        }
+
+        @Override
+        public Boolean listsMember(String cls, String member) {
+          asked(cls, ";" + member);
+          return AppClasses.this.listsMember(cls, member);
         }
 
         private void asked(String cls, String what) {

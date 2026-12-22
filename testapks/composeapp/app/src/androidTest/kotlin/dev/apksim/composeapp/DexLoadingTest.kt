@@ -8,6 +8,7 @@ import dalvik.system.DexClassLoader
 import dalvik.system.DexFile
 import dalvik.system.InMemoryDexClassLoader
 import dalvik.system.PathClassLoader
+import dev.apksim.composeapp.upgrade.UpgResources
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.InvocationTargetException
@@ -411,6 +412,42 @@ class DexLoadingTest {
     assertNull(appLoader.getResource(RESOURCE))
   }
 
+  /**
+   * Classes whose outer class does not list them, as minifiers leave it: what each says of itself, read from the DEX file
+   * its loader has it from (testapks/translator-fixture/src-nested, whose Checks returns what is wrong).
+   */
+  @Test
+  fun nestedClassesSayWhatTheyAreInWithAnyLoader() {
+    val files = listOf("classes.dex", "classes2.dex").map { name ->
+      File(dir, name).apply {
+        instrumentation.context.assets.open(name).use { from -> outputStream().use { from.copyTo(it) } }
+        assertTrue(setReadOnly())
+      }
+    }
+    fun loader() = DexClassLoader(files.joinToString(File.pathSeparator) { it.path }, null, null, host)
+    fun wrong(loader: ClassLoader) = loader.loadClass("fixture.Checks").getMethod("run").invoke(null)
+    assertEquals("", wrong(loader()))
+    assertEquals("read again", "", wrong(loader()))
+    val from = loader()
+    val pathList = field(from, "pathList").get(from)!!
+    val elements = (field(pathList, "dexElements").get(pathList) as Array<*>).toList()
+    patched({ own -> own.toList() + elements }) { assertEquals("on the app's own path", "", wrong(appLoader)) }
+  }
+
+  /** DexFile.loadClass names the file: another one of the loader's has a class of that name too. */
+  @Suppress("DEPRECATION")
+  @Test
+  fun aClassTakenFromAFileIsNestedAsThatFileSays() {
+    val loader = DexClassLoader(UpgResources.testApk, null, null, null)
+    assertEquals("Replaced", loader.loadClass(REPLACED).simpleName)
+    for (by in listOf(loader, host)) {
+      val part = DexFile(pluginApk()).loadClass("$REPLACED\$Part", by)
+      assertSame(by, part.classLoader)
+      assertEquals("the plugin's is not a member", "Replaced\$Part", part.simpleName)
+      assertNull(part.declaringClass)
+    }
+  }
+
   @Test
   fun multiDexHasNothingToInstall() {
     // What androidx.multidex reads before it unpacks an APK's DEX files onto the app's path.
@@ -423,6 +460,10 @@ class DexLoadingTest {
     val plugin = pluginElements()
     patched({ own -> plugin.toList() + own }) {
       assertEquals("plugin", Class.forName(REPLACED).getMethod("who").invoke(null))
+      // How a class is nested is what the file it came from says, not the APK's class of the same name.
+      val part = Class.forName("$REPLACED\$Part")
+      assertEquals("Replaced\$Part", part.simpleName)
+      assertNull(part.declaringClass)
     }
   }
 

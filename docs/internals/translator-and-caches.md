@@ -31,6 +31,21 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `Hierarchy.enumConstant` asks the whole app, and the class cache records the answer. Checked (2026-12-22): `enum-names/` in
   the translator fixture fails without it, and without the look-up over DEX files; in two large apps every constant of the
   apps' own enums resolves, 243 (227 to a name the field no longer has) and 1,888 (none renamed).
+- How a class is nested, ART takes from the class's own `EnclosingClass` and `InnerClass`. HotSpot also wants the outer
+  class to list it (`InnerClasses`), and throws `IncompatibleClassChangeError` from `getDeclaringClass`, `getSimpleName`
+  and `isMemberClass`, and from its own reflection (`Field.getGenericType` of a parameterized type); minifiers strip
+  `MemberClasses`. So a member that its outer class does not list (`Hierarchy.listsMember`; the class cache records the
+  answer) is written as a top-level class with its modifiers, the one form that never throws: a local class's
+  `EnclosingMethod` has the same check. App code's calls of the `Class` methods about nesting go to `dex/ArtClasses`, which
+  reads what the DEX file says (the one the class came from: `DexFile.loadClass` can name one past another that has the
+  name too, `AppClasses.defined`); an outer class that cannot be loaded is a `NoClassDefFoundError`, as on ART. Members a
+  minifier renamed (no `Outer$` in the name) are now listed too. Not done: framework and library code outside the app sees
+  such a class as top-level (`getSimpleName` gives `Outer$Inner`), and `getGenericType` finds no type variable of its outer
+  class; and it is still refused a local or anonymous class whose outer class does not list it (a DEX file has no list of
+  those), for example by `getGenericType` of a field whose type is a generic local class. Checked (2026-12-22):
+  `nested-classes/` fails without it, and `DexLoadingTest` runs it in an instance, from a `DexClassLoader` and from the
+  app's own path; 302 of the 1,351 member classes of one large app and 47,854 of the 50,285 of another are not listed,
+  and the second ended in its startup for it.
 - Translated calls to `Thread.getStackTrace()` include ART's native `VMStack.getThreadStackTrace` frame when
   the thread captures its own stack. Some logging libraries index directly into the Android stack to find their
   caller. The translator applies the adjustment after the call so it preserves virtual dispatch and adds no
@@ -79,8 +94,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   volume repeat PIDs. `scripts/apk-cache-check.sh` checks it (CI: `ci-smoke.sh`).
 - `ClassCache`: translated classes kept between launches in `work/cache/classes/<runtime hash>/<dex crc>.pack`.
   An entry is used only while the "is X an interface?" answers it was translated with still hold, and the
-  hierarchy answers a retargeted super call used, and the names of the enum constants its annotations hold (the
-  translator's only inputs from other classes; the last two kinds each kept as 14
+  hierarchy answers a retargeted super call used, the names of the enum constants its annotations hold, and whether its
+  outer class lists it (the translator's only inputs from other classes; the last three kinds each kept as 14
   bits of a hash in two one-byte answers, so a changed hierarchy leaves a stale entry in use once in ~16,000).
   `<package>.classes` lists what the app loaded, so worker threads pre-translate the classes of changed DEX files once
   the app asks for its first class. `--jvm -Dapksim.classCache=false` turns it off.
