@@ -163,6 +163,8 @@ final class ElfLoader {
   private static final java.util.Map<String, java.lang.ref.WeakReference<ClassLoader>> OPENED_BY = new java.util.HashMap<>();
   /** The number the native loader knows each loader's libraries by ({@code Module.space}); the app's own is 0. */
   private static final java.util.Map<ClassLoader, Long> SPACES = new java.util.WeakHashMap<>();
+  /** Modules whose exported Java_* symbols have already been bound in each class loader. */
+  private static final java.util.Map<ClassLoader, java.util.Set<Long>> BOUND = new java.util.WeakHashMap<>();
   private static long spaces;
 
   private static void open(String name, Path so, Path dir, ClassLoader loader) {
@@ -173,6 +175,7 @@ final class ElfLoader {
       throw new UnsatisfiedLinkError("Shared library \"" + name + "\" already opened by ClassLoader " + id(had)
           + "; can't open in ClassLoader " + id(of));
     }
+    DevicePaths.fonts();
     // --move-shared-data, read at each load (a warm launch's properties arrive after the standby booted).
     if (HostOs.MAC) {
       nativeSetMoveSharedData(Boolean.getBoolean("apksim.moveSharedData"));
@@ -183,9 +186,10 @@ final class ElfLoader {
     nativeSetFallthrough(Boolean.getBoolean("apksim.nativeFallthrough"));
     device();
     long space = loader == null ? 0 : SPACES.computeIfAbsent(loader, l -> ++spaces);
-    long handle = nativeLoad(so.toString(), dir.toString(), space, of);
+    long handle = nativeLoad(so.toString(), dir.toString(), space);
     OPENED_BY.put(name, new java.lang.ref.WeakReference<>(of));
     bindJavaSymbols(handle, of);
+    nativeOnLoad(handle, of);
   }
 
   private static Object told;
@@ -254,8 +258,26 @@ final class ElfLoader {
     return false;
   }
 
-  /** JNI's by-name lookup cannot see ELF symbols, so register each exported Java_* function explicitly. */
+  /**
+   * JNI's by-name lookup cannot see ELF symbols, so register exported Java_* functions explicitly. Walk the loaded
+   * library's transitive DT_NEEDED local group in reverse breadth-first order so the library itself takes precedence
+   * over its dependencies, matching ART's FindNativeMethod (which calls bionic dlsym(handle) on each loaded library).
+   * Skip modules already bound for this loader so a later dependent load neither repeats reflection nor overwrites
+   * bindings registered via RegisterNatives in an already-loaded dependency's JNI_OnLoad.
+   */
   private static void bindJavaSymbols(long handle, ClassLoader loader) {
+    long[] group = nativeLocalGroup(handle);
+    if (group == null) return;
+    java.util.Set<Long> bound = BOUND.computeIfAbsent(loader, l -> new java.util.HashSet<>());
+    for (int i = group.length - 1; i >= 0; i--) {
+      if (!bound.contains(group[i])) {
+        bindModuleSymbols(group[i], loader);
+        bound.add(group[i]);
+      }
+    }
+  }
+
+  private static void bindModuleSymbols(long handle, ClassLoader loader) {
     String all = nativeJavaSymbols(handle);
     if (all.isEmpty()) return;
     for (String sym : all.split("\n")) {
@@ -378,8 +400,14 @@ final class ElfLoader {
     return b.append(')').append(m.getReturnType().descriptorString()).toString();
   }
 
-  /** {@code loader} always owns the library. Space 0 marks the app's own libraries. */
-  private static native long nativeLoad(String path, String searchDir, long space, ClassLoader loader);
+  /** Space 0 marks the app's own libraries. */
+  private static native long nativeLoad(String path, String searchDir, long space);
+
+  /** Runs JNI_OnLoad once for this library, resolving classes in {@code loader}. */
+  private static native void nativeOnLoad(long handle, ClassLoader loader);
+
+  /** This library and its transitive DT_NEEDED dependencies, breadth first. */
+  private static native long[] nativeLocalGroup(long handle);
 
   private static native void nativeSetOffline(boolean offline);
 

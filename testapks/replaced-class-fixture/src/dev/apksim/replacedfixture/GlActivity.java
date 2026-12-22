@@ -15,6 +15,7 @@ public class GlActivity extends Activity implements GLSurfaceView.Renderer {
   private boolean resumedOnce;
   private int frames;
   private long first;
+  private String version;
 
   @Override
   protected void onCreate(Bundle state) {
@@ -34,8 +35,8 @@ public class GlActivity extends Activity implements GLSurfaceView.Renderer {
   @Override
   public void onSurfaceCreated(GL10 gl, EGLConfig config) {
     Say.line("onSurfaceCreated on " + (Thread.currentThread() == getMainLooper().getThread() ? "the main thread" : "a GL thread"));
-    String version = GLES20.glGetString(GLES20.GL_VERSION);
-    android.util.Log.i("replacedversion", String.valueOf(version));
+    version = String.valueOf(GLES20.glGetString(GLES20.GL_VERSION));
+    android.util.Log.i("replacedversion", version);
     // An OpenGL ES 1 renderer's calls, on the argument it is given (null once, which ended the app).
     gl.glEnable(GL10.GL_TEXTURE_2D);
     gl.glMatrixMode(GL10.GL_PROJECTION);
@@ -76,6 +77,8 @@ public class GlActivity extends Activity implements GLSurfaceView.Renderer {
       gl.glReadPixels(0, 0, 1, 1, GL10.GL_RGBA, GL10.GL_UNSIGNED_BYTE, pixel);
       android.util.Log.i("replacedpixel", (pixel.get(0) & 255) + "," + (pixel.get(1) & 255));
     }
+    // The swap before this frame read the window's pixels: an app that checks must find no error of that.
+    if (frames == 2) Say.line("no error after a swap " + (GLES20.glGetError() == GLES20.GL_NO_ERROR));
     if (frames == 1) first = System.nanoTime();  // real time: an instance's SystemClock moves with its main loop
     if (frames != 61) return;
     long ms = (System.nanoTime() - first) / 1_000_000;
@@ -85,6 +88,11 @@ public class GlActivity extends Activity implements GLSurfaceView.Renderer {
   }
 
   private void next() {
+    // The stand-in (without --gles on) draws nothing to show.
+    android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(view.getWidth(), view.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+    view.draw(new android.graphics.Canvas(b));
+    int expected = version.startsWith("OpenGL ES") && !version.contains("stub") ? android.graphics.Color.GREEN : 0;
+    Say.line("shows what a real GL drew " + (b.getPixel(b.getWidth() / 2, b.getHeight() / 2) == expected));
     if (!resumedOnce) {
       resumedOnce = true;
       view.onPause();  // returns once the GL thread has stopped

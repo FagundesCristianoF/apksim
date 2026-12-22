@@ -2,10 +2,15 @@ package dev.apksim;
 
 import android.app.Application;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.content.AttributionSource;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.provider.Settings;
+import java.time.Duration;
+import java.util.Set;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -105,7 +110,7 @@ public final class Bluetooth {
         boolean want = on != null ? on : state == 0 ? launchState() : isOn(state);
         if (state == 0 || want != isOn(state)) s.setState(want ? BluetoothAdapter.STATE_ON : BluetoothAdapter.STATE_OFF);
         s.setAddress("02:00:00:00:00:00");
-        a.setName(Build.MODEL);
+        PermissionGuards.withoutBluetoothCheck(() -> a.setName(Build.MODEL));
         writeSetting(app, want);
       }
     }
@@ -141,12 +146,13 @@ public final class Bluetooth {
   static String status(Application app) {
     if (!supported(app)) return "none (no android.hardware.bluetooth)";
     BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
-    return (a.isEnabled() ? "on" : "off") + " (" + stateName(a.getState()) + ", name " + a.getName() + ", address "
-        + a.getAddress() + ")";
+    return PermissionGuards.withoutBluetoothCheck(() ->
+        (a.isEnabled() ? "on" : "off") + " (" + stateName(a.getState()) + ", name " + a.getName() + ", address "
+            + a.getAddress() + ")");
   }
 
   /** Switches the adapter (see switchTo), from any thread. */
-  static void set(Application app, boolean want) {
+  static void set(Context app, boolean want) {
     synchronized (LOCK) {
       switchTo(app, want);
     }
@@ -158,7 +164,7 @@ public final class Bluetooth {
    * bluetooth_on is set to [want] even when the adapter is in that state already (it may have been written behind the
    * adapter's back). Under LOCK; the caller flushes after releasing it.
    */
-  private static void switchTo(Application app, boolean want) {
+  private static void switchTo(Context app, boolean want) {
     BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
     ShadowBluetoothAdapter s = Shadow.extract(a);
     int now = a.getState();
@@ -184,7 +190,7 @@ public final class Bluetooth {
    * the one left. Not under LOCK: Robolectric's Settings.Global.putInt calls the setting's observers on the writing
    * thread (a handler-less ContentObserver at once), and one that waits for a thread switching the adapter deadlocked.
    */
-  private static void writeSetting(Application app, boolean value) {
+  private static void writeSetting(Context app, boolean value) {
     pending.add(() -> Settings.Global.putInt(app.getContentResolver(), Settings.Global.BLUETOOTH_ON, value ? 1 : 0));
   }
 
@@ -245,18 +251,114 @@ public final class Bluetooth {
       ensureInitialized();
     }
 
+    private static AttributionSource source() {
+      return PermissionGuards.context().getAttributionSource();
+    }
+
+    private static void connect(String op) {
+      dev.apksim.ble.Ble.enforceConnect(op, source());
+    }
+
+    private static void scan(String op) {
+      dev.apksim.ble.Ble.enforceScan(op, source());
+    }
+
     @Implementation
     @Override
     protected boolean enable() {
-      set(RuntimeEnvironment.getApplication(), true);
+      connect("enable");
+      set(PermissionGuards.context(), true);
       return true;
     }
 
     @Implementation
     @Override
     protected boolean disable() {
-      set(RuntimeEnvironment.getApplication(), false);
+      connect("disable");
+      set(PermissionGuards.context(), false);
       return true;
+    }
+
+    @Implementation
+    @Override
+    protected boolean disable(boolean persist) {
+      return disable();
+    }
+
+    @Implementation
+    @Override
+    protected String getName() {
+      connect("getName");
+      return super.getName();
+    }
+
+    @Implementation
+    @Override
+    protected String getAddress() {
+      connect("getAddress");
+      return super.getAddress();
+    }
+
+    @Implementation
+    @Override
+    protected Set<BluetoothDevice> getBondedDevices() {
+      connect("getBondedDevices");
+      return super.getBondedDevices();
+    }
+
+    @Implementation
+    @Override
+    protected boolean setName(String name) {
+      connect("setName");
+      return super.setName(name);
+    }
+
+    @Implementation
+    @Override
+    protected int getScanMode() {
+      scan("getScanMode");
+      return super.getScanMode();
+    }
+
+    @Implementation
+    @Override
+    protected boolean isDiscovering() {
+      scan("isDiscovering");
+      return super.isDiscovering();
+    }
+
+    @Implementation
+    @Override
+    protected boolean startDiscovery() {
+      scan("startDiscovery");
+      return super.startDiscovery();
+    }
+
+    @Implementation
+    @Override
+    protected boolean cancelDiscovery() {
+      scan("cancelDiscovery");
+      return super.cancelDiscovery();
+    }
+
+    /** API 33+: the framework getter returns a Duration; Robolectric shadows it as getDiscoverableTimeoutT. */
+    @Implementation
+    protected Duration getDiscoverableTimeoutT() {
+      scan("getDiscoverableTimeout");
+      return super.getDiscoverableTimeoutT();
+    }
+
+    @Implementation
+    protected int getMaxConnectedAudioDevices() {
+      connect("getMaxConnectedAudioDevices");
+      return -1;
+    }
+
+    @Implementation
+    @Override
+    protected int getProfileConnectionState(int profile) {
+      connect("getProfileConnectionState");
+      return super.getProfileConnectionState(profile);
     }
 
     /** The system side of BluetoothGatt and BluetoothLeScanner: apksim's scripted peripherals (Ble). */

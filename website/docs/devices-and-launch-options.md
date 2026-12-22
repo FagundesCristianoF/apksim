@@ -76,7 +76,7 @@ refresh rate (no more than `--max-fps`) are the device's too.
     the buttons. Positive `rotary N` scrolls down, negative scrolls up. Apps can query the crown through
     `InputDevice` and read its `AXIS_SCROLL` range. Use `rotary 1 4 30` for four turns at least 30 ms apart
     (default interval 20 ms).
-- **Ambient mode:** `ambient on|off` enters it through a stand-in `com.google.android.wearable` library and Wear Compose's `rememberAmbientModeManager()`.
+- **Ambient mode:** `ambient on|off` (`ambient on burnin lowbit` for a display that asks for burn-in protection or low-bit drawing) enters it through a stand-in `com.google.android.wearable` library and Wear Compose's `rememberAmbientModeManager()`.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
     for existing screenshot baselines. The Mac window stays square.
@@ -125,9 +125,14 @@ Read each finding as a prediction for the path that uses that feature.
 - **Partial** covers simulated hardware and limits such as network traffic the recorder cannot see. Camera,
   BLE and biometrics findings include the relevant controls. Cronet and Ktor CIO bypass the network tap.
   Bundled SQLite bypasses framework SQL recording. A Play Services or WebView reference may come from
-  unused library code. An unresolved function import can let the library load but fail when called.
-- **Likely blocker** covers a missing ABI, a required native library absent for this ABI, or an incomplete
-  split set. On Mac, if writable data shares a 16 KB page with code, rebuild for 16 KB pages. The experimental
+  unused library code. An unresolved function import can let the library load but fail when called. An
+  enabled activity that is, or extends, `android.app.NativeActivity` that is not the launcher (nor the
+  target of an enabled alias) cannot start.
+- **Likely blocker** covers a missing ABI, a required native library absent for this ABI, an incomplete split
+  set, or an enabled launcher activity (or enabled alias targeting one) that is, or extends,
+  `android.app.NativeActivity` (apksim does not implement its native loader). Components explicitly
+  disabled with `android:enabled="false"` (or under a disabled application) are ignored. On Mac, if
+  writable data shares a 16 KB page with code, rebuild for 16 KB pages. The experimental
   `--move-shared-data` option may help. Linux does not enforce this Mac restriction.
 
 JSON includes `findings` with `status`, `check` and `message`, the exact framework method signatures in
@@ -135,8 +140,8 @@ JSON includes `findings` with `status`, `check` and `message`, the exact framewo
 `sharedCodeData16k` separately. The loader can accept a 4 KB library when only read-only data will share
 a code page. These checks concern ELF segments. They do not check the APK's ZIP alignment.
 `missingDependencies` lists required libraries (`DT_NEEDED`) absent from both the host ABI's APK directory
-and the loader's system library list. `missingImports` lists unresolved strong imports, including native EGL,
-GLES and OpenSL ES calls. An unreadable library has an `error` instead.
+and the loader's system library list. `missingImports` lists unresolved strong imports, including OpenSL ES calls and, outside a Mac, native EGL
+and GLES ones. An unreadable library has an `error` instead.
 
 The scanner reads manifest declarations and DEX references, including unused dependencies. It can miss
 renamed classes, reflection, dynamically loaded code and imports resolved at run time. It assumes the APK's
@@ -352,7 +357,7 @@ never come.
 | `--audio on\|mute\|off` | `mute` keeps the timing and plays silence; `off` lists no AAC, MP3 or Opus codecs |
 | `--anim-scale N` | The animator duration scale from the start: 0 jumps animations to their end, 10 slows them. In test runs it is set again at each test's setup |
 | `--ui-inspect names,recompositions,attributes` | Turn on parts of the [UI inspection](ui-inspection.md) before the first screen: composables' names and call sites, recomposition counts, views' XML attributes. Without it each is a control command followed by `recreate` |
-| `--gles on\|off` | Offscreen GLES (on in test runs by default; off falls back to Robolectric's stand-ins) |
+| `--gles on\|off` | OpenGL ES for Java and Kotlin code, and for native code in a context they made current, offscreen and in a `TextureView`; in running instances also in a `SurfaceView` or `GLSurfaceView`, which stay blank with `--instrument` (on in test runs by default; off falls back to Robolectric's stand-ins, which draw nothing, and takes native EGL from native code on a Mac) |
 
 **`--max-fps`** keeps animations at their speed in fewer frames, and the app still sees the display's refresh
 rate (a [named device](#devices)'s is at most N). It is the biggest saving for many headless instances: the test app's Shader tab costs about 0.7 of a core at

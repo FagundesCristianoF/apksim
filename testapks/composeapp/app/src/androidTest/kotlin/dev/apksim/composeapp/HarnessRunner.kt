@@ -42,6 +42,7 @@ class HarnessTestApplication : ComposeApp() {
     super.registerActivityLifecycleCallbacks(callback)
 
   override fun attachBaseContext(base: android.content.Context) {
+    onNextAttach?.also { onNextAttach = null }?.invoke(base)
     super.attachBaseContext(base)
     early += EarlyListener().also { registerActivityLifecycleCallbacks(it) }
   }
@@ -85,6 +86,9 @@ class HarnessTestApplication : ComposeApp() {
 
     /** Run once in the next test's Application's constructor (RadiosTest). */
     @Volatile var onNextConstructor: (() -> Unit)? = null
+
+    /** Run once in the next test's Application's attachBaseContext, before super's: it has no Context yet (BeforeApplicationTest). */
+    @Volatile var onNextAttach: ((Context) -> Unit)? = null
 
     /** Run once at the next test's Application.onCreate (a test run's new Application per test; AppCallbacksConformanceTest). */
     @Volatile var onNextCreate: ((HarnessTestApplication) -> Unit)? = null

@@ -238,4 +238,33 @@ class BluetoothTest {
     assertTrue("still off", !adapter.isEnabled)
     assertEquals(0, Settings.Global.getInt(context.contentResolver, Settings.Global.BLUETOOTH_ON))
   }
+
+  /** What the Application j_ prepared got in its constructor, and how many Applications that made. */
+  private object NextApplication {
+    @Volatile var answers: List<String>? = null
+    @Volatile var made = -1
+  }
+
+  /** An SDK started from the Application's constructor asks the adapter before the system knows an Application. */
+  @Test
+  @Suppress("DEPRECATION", "MissingPermission", "HardwareIds")
+  fun j_theNextApplicationAsksTheAdapterInItsConstructor() {
+    HarnessTestApplication.onNextConstructor = {
+      val before = HarnessTestApplication.perApplication.size
+      val a = BluetoothAdapter.getDefaultAdapter()
+      NextApplication.answers = listOf<() -> Any?>({ a.name }, { a.isDiscovering }, { a.disable() }, { a.enable() }).map {
+        try { it(); "answered" } catch (e: SecurityException) { "refused" }
+      }
+      NextApplication.made = HarnessTestApplication.perApplication.size - before
+    }
+  }
+
+  @Test
+  fun k_theConstructorWasAnsweredAndMadeNoOtherApplication() {
+    assumeTrue("a new Application started since the last test", NextApplication.answers != null)
+    assertEquals("Applications made by asking", 0, NextApplication.made)
+    val granted = InstrumentationRegistry.getArguments().getString("permissions") == "grant" || context.applicationInfo.targetSdkVersion < 31
+    // BLUETOOTH_CONNECT and BLUETOOTH_SCAN are the user's to grant from API 31; the grant of an earlier test is gone.
+    assertEquals(List(4) { if (granted) "answered" else "refused" }, NextApplication.answers)
+  }
 }

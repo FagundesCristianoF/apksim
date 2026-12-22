@@ -48,7 +48,7 @@ STATUS = {
     'webview': ('partial', 'apksim browser install', 'pages run in a headless Chromium on a Mac, once it is installed; not in test runs, '
                 'with --no-network or on Linux (docs/internals/browser.md, "WebView")'),
     'background-work': ('simulated', 'jobs, services, alarms', 'WorkManager, JobScheduler, AlarmManager and services run on the simulated clock'),
-    'native-gles': ('missing', '', 'GLES called from native libraries is a stub (`--gles` covers the Java GLES20/30 API only)'),
+    'native-gles': ('partial', '--gles', 'EGL, GLES and ANativeWindow called from native libraries work on an Apple Silicon Mac with ANGLE (the Android SDK emulator has it, or APKSIM_GLES_DIR), stubs elsewhere but in a context that Java made with `--gles on`'),
     'native-audio': ('missing', '', 'OpenSL ES / AAudio missing by default (macOS APKSIM_AAUDIO=1 enables muted PCM callback output)'),
 }
 
@@ -218,12 +218,13 @@ RES_ATTRS = {0x01010003: 'name', 0x0101020c: 'minSdkVersion', 0x01010270: 'targe
              0x0101028e: 'required', 0x01010281: 'glEsVersion', 0x01010024: 'value',
              0x01010591: 'isSplitRequired', 0x0101064e: 'requiredSplitTypes',
              0x01010011: 'process', 0x010103a9: 'isolatedProcess', 0x0101000b: 'sharedUserId',
-             0x0101064d: 'sharedUserMaxSdkVersion', 0x0101000e: 'enabled'}
+             0x0101064d: 'sharedUserMaxSdkVersion', 0x0101000e: 'enabled', 0x01010202: 'targetActivity'}
 
 
-def parse_axml(d):
+def parse_axml(d, ends=False):
     """Yield (element name, {attribute name: value}) for each start tag of a binary manifest. Attributes are keyed by
-    their resource id's name when they have one, else by their name when it is in the android namespace or none."""
+    their resource id's name when they have one, else by their name when it is in the android namespace or none.
+    With ends=True, also yield (element name, None) for each end tag, in document order."""
     typ, hsz, size = struct.unpack_from('<HHI', d, 0)
     if typ != 0x0003:
         raise ValueError('not binary XML')
@@ -283,6 +284,9 @@ def parse_axml(d):
                     val = vdata
                 attrs[key] = val
             yield name, attrs
+        elif t == 0x0103 and ends:
+            idx = struct.unpack_from('<i', d, pos + 20)[0]
+            yield (pool[idx] if 0 <= idx < len(pool) else ''), None
         pos += sz
 
 

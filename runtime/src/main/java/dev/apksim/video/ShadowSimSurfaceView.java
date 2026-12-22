@@ -30,7 +30,7 @@ import org.robolectric.shadows.ShadowSurfaceView;
  * <p>The surface comes up, and follows the view's size, from an OnPreDrawListener, as SurfaceView's own: in the
  * window's traversal, after the layout and before anything is drawn. Not in draw(): an app's callback may add, remove or
  * invalidate views, which a window being recorded must not see. Each callback hears surfaceCreated once for a surface
- * and surfaceChanged once for a size, however it came to be registered ({@link #tell}).
+ * and surfaceChanged once for a size and format, however it came to be registered ({@link #tell}).
  *
  * <p>Running instances only: test runs keep Robolectric's holder, which their tests drive (getFakeSurfaceHolder).
  */
@@ -47,8 +47,23 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
   // The buffer size the app asked for (SurfaceHolder.setFixedSize), else 0: the view's size.
   private int fixedWidth;
   private int fixedHeight;
+  // SurfaceHolder.setFormat: what was asked for, which is what surfaceChanged reports. A SurfaceView is opaque unless that
+  // has alpha.
+  private volatile int format = PixelFormat.RGB_565;  // a render thread reads it (NativeWindows.format)
+
+  /** Whether [view]'s surface was given a format with alpha (SurfaceHolder.setFormat): its pictures are then blended. */
+  public static boolean translucent(SurfaceView view) {
+    return PixelFormat.formatHasAlpha(format(view));
+  }
+
+  /** The PixelFormat [view]'s surface was given. */
+  public static int format(SurfaceView view) {
+    Object shadow = org.robolectric.shadow.api.Shadow.extract(view);
+    return shadow instanceof ShadowSimSurfaceView ? ((ShadowSimSurfaceView) shadow).format : PixelFormat.RGB_565;
+  }
+
   /**
-   * The callbacks that have heard surfaceCreated for this surface, with the size surfaceChanged last told them. One that
+   * The callbacks that have heard surfaceCreated for this surface, with the size and format surfaceChanged last told them. One that
    * was removed stays, so that adding it again does not tell it twice, until {@link #forgetRemoved}.
    */
   private final Map<SurfaceHolder.Callback, int[]> heard = java.util.Collections.synchronizedMap(new WeakHashMap<>());  // an app may remove a callback on any thread
@@ -122,16 +137,17 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
   private void tell(SurfaceHolder.Callback... callbacks) {
     Surface told = surface;
     for (SurfaceHolder.Callback c : callbacks) {
-      if (heard.putIfAbsent(c, new int[2]) != null) continue;
+      if (heard.putIfAbsent(c, new int[3]) != null) continue;
       c.surfaceCreated(holder);
       if (surface != told) return;
     }
     for (SurfaceHolder.Callback c : callbacks) {
-      int[] size = heard.get(c);
-      if (size == null || size[0] == width && size[1] == height) continue;
-      size[0] = width;
-      size[1] = height;
-      c.surfaceChanged(holder, PixelFormat.RGBX_8888, width, height);
+      int[] had = heard.get(c);
+      if (had == null || had[0] == width && had[1] == height && had[2] == format) continue;
+      had[0] = width;
+      had[1] = height;
+      had[2] = format;
+      c.surfaceChanged(holder, format, width, height);
       if (surface != told) return;
     }
   }
@@ -188,8 +204,8 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
 
   /**
    * GLSurfaceView on this surface: its own code runs, so its GL thread makes an EGL context when the surface comes up and
-   * calls the renderer, at the display's rate (ShadowSimEGL14.eglSwapBuffers). What it draws is not shown: a window
-   * surface is a pbuffer (docs/internals/rendering.md "GLES"). An object has one shadow, so Robolectric's
+   * calls the renderer, at the display's rate (ShadowSimEGL14.eglSwapBuffers). What it draws on a real EGL is shown
+   * ({@link EglWindow}); the stand-in draws nothing (docs/internals/rendering.md "GLES"). An object has one shadow, so Robolectric's
    * ShadowGLSurfaceView, which extends its own ShadowSurfaceView, threw ClassCastException from the constructor (issue
    * 898); it makes onPause and onResume do nothing, which the GL thread here must hear. In a test run no surface comes up
    * (Robolectric's holder), and the thread waits until the view leaves its window.
@@ -254,7 +270,15 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
     private void resize() {
       if (surface != null) update();
     }
-    @Override public void setFormat(int format) {}
+    @Override public void setFormat(int f) {
+      // As the framework's SurfaceView: OPAQUE becomes RGB_565, "for backward compatibility"; the rest stays as asked.
+      int chosen = f == PixelFormat.OPAQUE ? PixelFormat.RGB_565 : f;
+      if (chosen == format) return;
+      format = chosen;
+      real.post(() -> {
+        if (surface != null) tell(callbacks.toArray(new Callback[0]));
+      });
+    }
     @Override public void setKeepScreenOn(boolean screenOn) {}
     @Override public Canvas lockCanvas() { return null; }
     @Override public Canvas lockCanvas(Rect dirty) { return null; }

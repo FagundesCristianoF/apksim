@@ -20,6 +20,7 @@ import android.bluetooth.le.ScanRecord;
 import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.AttributionSource;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -31,6 +32,7 @@ import android.os.Process;
 import android.os.RemoteException;
 import android.os.SystemClock;
 import android.os.WorkSource;
+import dev.apksim.PermissionGuards;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -275,12 +277,13 @@ public final class Ble {
 
   // ---- permissions, as a device's Bluetooth service enforces them ----
 
-  private static Application app() {
-    return RuntimeEnvironment.getApplication();
+  /** The app, or the system context while the app is being made: getApplication() would make a second one. */
+  private static Context app() {
+    return PermissionGuards.context();
   }
 
   private static int target() {
-    return app().getApplicationInfo().targetSdkVersion;
+    return PermissionGuards.targetSdk();
   }
 
   private static boolean granted(String permission) {
@@ -294,12 +297,14 @@ public final class Ble {
   }
 
   /** BLUETOOTH_SCAN from API 31, else the legacy BLUETOOTH_ADMIN. */
-  static void enforceScan(String op, AttributionSource source) {
+  public static void enforceScan(String op, AttributionSource source) {
+    if (PermissionGuards.skipBluetooth()) return;
     need(target() >= 31 ? Manifest.permission.BLUETOOTH_SCAN : Manifest.permission.BLUETOOTH_ADMIN, op, source);
   }
 
   /** BLUETOOTH_CONNECT from API 31, else the legacy BLUETOOTH. */
-  static void enforceConnect(String op, AttributionSource source) {
+  public static void enforceConnect(String op, AttributionSource source) {
+    if (PermissionGuards.skipBluetooth()) return;
     need(target() >= 31 ? Manifest.permission.BLUETOOTH_CONNECT : Manifest.permission.BLUETOOTH, op, source);
   }
 
@@ -317,7 +322,7 @@ public final class Ble {
 
   static boolean neverForLocation() {
     try {
-      PackageInfo pi = app().getPackageManager().getPackageInfo(app().getPackageName(), PackageManager.GET_PERMISSIONS);
+      PackageInfo pi = app().getPackageManager().getPackageInfo(PermissionGuards.packageName(), PackageManager.GET_PERMISSIONS);
       if (pi.requestedPermissions == null || pi.requestedPermissionsFlags == null) return false;
       for (int i = 0; i < pi.requestedPermissions.length; i++) {
         if (Manifest.permission.BLUETOOTH_SCAN.equals(pi.requestedPermissions[i])) {
