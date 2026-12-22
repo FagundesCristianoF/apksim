@@ -328,6 +328,10 @@ change every launch and the AOT cache, and open the JDK's internals to app code.
     v3 signatures, RSA, EC and DSA keys, several signers, a verity digest and a rotated key with its history, against the
     digests `apksigner verify` prints; each minimum scheme against each APK; the test app's own APK; unsigned, stripped
     and changed files, each refused for its own reason.
+  - `getPackageArchiveInfo` with signature flags runs the same verifier through the framework's parser. Robolectric answers
+    for the APK of an installed package from its own record, so `ShadowSimPackageManager` asks the verifier for that file:
+    one whose content was changed has no info. `getPackageInfo` keeps the certificate read without it.
+    `InstalledPackageSignersTest`.
   - Not done: ZIP64 archives signed with v1 alone are refused. Scheme v4 needs a signature in the file system (incfs), so
     asking for it is always refused, as on a device for a file outside of it. `Os.close` does nothing (above), so the
     descriptor of a v1 APK closes once it is collected.
