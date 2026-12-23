@@ -35,7 +35,6 @@ import java.util.List;
 import java.util.concurrent.locks.LockSupport;
 import org.junit.Test;
 import org.junit.runner.RunWith;
-import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
@@ -572,7 +571,7 @@ public class Host {
         // the rest of the frame interval for it (Inspect).
         if (Inspect.wanted()) {
           Inspect.serve(roots, frames != framesAtTurnStart, !firstFrame && ShadowChoreographer.getNextVsyncTimeNanos() != 0,
-              System.nanoTime() - looperStart, w, h, stack.peek().get().getClass().getName());
+              System.nanoTime() - looperStart, w, h, stack.peek().componentClassName());
         }
         if (events != null) events.sample(stack.peek().get(), roots);
         if (settle != null) settle.roots = roots;
@@ -678,7 +677,7 @@ public class Host {
     }
 
     private boolean finishWith(String body) {
-      String act = stack.peek().get().getClass().getName();
+      String act = stack.peek().componentClassName();
       settledTreeFrame = frames;
       settledTreeAct = act;
       settledTreeBody = body;
@@ -751,7 +750,7 @@ public class Host {
             if (needSample) {
               lastTreeSampleNanos = now;
               lastTreeSampleFrames = frames;
-              String act = stack.isEmpty() ? "none" : stack.peek().get().getClass().getName();
+              String act = stack.isEmpty() ? "none" : stack.peek().componentClassName();
               String body = Nodes.tree(AccessibleWindows.reported(roots), false);
               String sig = act + "\n" + body;
               if (sig.equals(lastTreeSig)) {
@@ -1522,10 +1521,9 @@ public class Host {
         ? new Intent(intent).setComponent(new ComponentName(System.getProperty("apksim.package"), name)) : intent;
     String className = AppInfo.activityClass(name);
     Crashes.app(() -> {
-      Class<? extends Activity> cls = Class.forName(className, true, Host.class.getClassLoader()).asSubclass(Activity.class);
       ActivityController<? extends Activity> top = stack.peek();
       if (top != null) top.pause();
-      ActivityController<? extends Activity> c = Robolectric.buildActivity(cls, started);
+      ActivityController<? extends Activity> c = ActivityController.launch(className, started);
       stack.push(c);
       Restarts.beforeCreate(className, started);
       c.setup();
@@ -1744,7 +1742,7 @@ public class Host {
     boolean onTop = true;
     for (ActivityController<? extends Activity> c : stack) {  // top first
       if (c.get().isFinishing()) continue;
-      if (c.get().getClass().getName().equals(className)) {
+      if (c.componentClassName().equals(className)) {
         target = c;
         break;
       }
@@ -3356,20 +3354,20 @@ public class Host {
         // ui [rev | tree | find SELECTOR | node ID | at X Y | names | recompositions | attributes]: the UI hierarchy for an
         // inspector (Inspect; find: Selector). From the control channel, `rev`, `tree` and `at` are answered without waiting for this loop.
         ClassLoader loader = stack.isEmpty() ? app.getClassLoader() : stack.peek().get().getClass().getClassLoader();
-        return Inspect.command(a, rootViews(), w, h, stack.isEmpty() ? null : stack.peek().get().getClass().getName(), loader);
+        return Inspect.command(a, rootViews(), w, h, stack.isEmpty() ? null : stack.peek().componentClassName(), loader);
       }
       case "activity" -> {
-        return stack.isEmpty() ? "none" : stack.peek().get().getClass().getName();
+        return stack.isEmpty() ? "none" : stack.peek().componentClassName();
       }
       case "stack" -> {
-        // stack: the activity stack from the top, "Class=resumed|paused|stopped|finishing; ..." (adb's dumpsys activity).
+        // stack: the activity stack from the top, "Component's class=resumed|paused|stopped|finishing; ..." (adb's dumpsys activity).
         return Dumpsys.stackLine(stack);
       }
       case "ui-tree" -> {
         // Combined activity + `nodes tree` in one control round-trip (scripts/crawl.py).
         // `ui-tree fast` skips TextTruncation reflection (only needed by font-scale/locale sweeps).
         if (stack.isEmpty()) return "none";
-        String act = stack.peek().get().getClass().getName();
+        String act = stack.peek().componentClassName();
         boolean checkTruncation = !(a.length > 1 && a[1].equals("fast"));
         if (!checkTruncation && settledTreeFrame == frames && settledTreeBody != null
             && act.equals(settledTreeAct) && pendingScript.isEmpty() && drag == null) {
