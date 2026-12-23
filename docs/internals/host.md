@@ -28,10 +28,15 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   none is pending (a TextureView's new picture): input dispatched at a turn's start dirtied the window, which was
   drawn then and again at the vsync (`frames` counts the frames `held for their vsync`). A vsync asked for since the
   last frame waits for the display's next one, and while a timed drag (`swipe ... MS`) runs the loop turns at each
-  vsync and sends the move there, as a device consumes batched touch input in the vsync's frame; other input goes
+  vsync and sends the move there, as a device consumes batched touch input in the vsync's frame (after a long turn with
+  the moves missed meanwhile as its history: Compose's velocity tracker takes 40 ms without a sample for a finger that
+  stopped, and one slow turn at the end of a swipe left the list where it was let go. With the image held to 0.6 of a
+  core, 500 px in 300 ms scrolled 484, 5336 and 8394 px before, and 740 to 804 in 12 swipes since); other input goes
   out 7 ms apart, and scripted input that queued up meanwhile is batched as a device's input dispatcher does
   (`mergeQueued`, issue 450): consecutive queued `touch move`s go out as the newest, consecutive `wheel`s at one point
   as their sum, nothing else is merged or reordered (`stats` inputMerged counts them; `scripts/input-merge-check.py`).
+  The same queue holds the place of an `open` behind the input sent before it (`AFTER_INPUT`), and Back, keys and text at
+  its head wait for a new activity's first layout (`windowTakes`; issue 1178, control-commands.md).
   A burst sent with no time between its moves is therefore a down, a few moves (1-10 of 200 measured, whichever were queued at each dispatch) and an up, and its fling follows from those few, backwards when they bunch at the end: pace moves for a real drag. When nothing is wanted (no frame, no input for 100 ms, no command or `settle`), it sleeps in
   Robolectric's `ShadowPausedLooper.poll` until the next main-queue message is due, at most 250 ms (cold `-Dapksim.idleSleepMaxMs`, previously 40 ms; capped to 40 ms while `controls.busy()` has a permission/biometric/picker/sign-in prompt; waking catches up the clock before input/`stats` so idle CPU drops ~54%, 2.46% -> 1.05-1.22%, with no clock drift): a post to the main
   queue ends it, as do `Control.submit` and window input (`apksim-input-wait` thread); `-Dapksim.idleSleep=false`
@@ -215,7 +220,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   with `--debug` (`-Dapksim.debugInfo`) and a `jdwp` `--jvm` (the launcher adds `-Dapksim.anrTimeout=0`); at least 30 s
   through the whole turn that draws the first frame (#952, cold translation runs on the main thread). Ends with `Standby.haltNow` (no lock the stuck
   thread may hold). Both are read after the hand-off, so warm launches take them. Checked by
-  `scripts/check-exit-statuses.sh` on the test app's `apksim://anr?kind=sleep|spin&ms=N` and a first screenshot blocked on a pipe for 2 s with a 1 s limit.
+  `scripts/check-exit-statuses.sh` (which also holds the exit line of a crash over a library that did not load to that library's reason) on the test app's `apksim://anr?kind=sleep|spin&ms=N` and a first screenshot blocked on a pipe for 2 s with a 1 s limit.
 - `Exits`: why a running instance ends, one `[apksim] exit N: REASON` line on stderr for every way (issue 116: a
   process ended 0 with nothing in the log). The last activity finishing names it and the call, with the stack of
   the code that made it (`finish`, `finishAffinity`, `finishAndRemoveTask` shadows in `TestActivities.ShadowSimActivity`,
@@ -306,7 +311,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   aligns real-time wakes to the exact nanosecond grid (`k * 1e9 / 120`, avoiding the 9 ms quantization step while the
   looper clock still advances whole ms) and uses `parkPrecisely` (kernel park for most of the interval, finishing the
   last ~0.25 ms without macOS's ~0.5-1.5 ms timer-coalescing overshoot) while animating.
-- Phone, foldable and tablet report a 24 dp (48 px) status bar and gesture-nav inset (Robolectric's `SystemUi`, set
+- Phone, foldable and tablet report a 24 dp status bar (taller for a top cutout) and 24 dp gesture-nav inset (Robolectric's `SystemUi`, set
   in `SystemBars.apply`; desktop and TV have none; `--status-bar`/`--nav-bar` and `bars` override it per bar, and a bar
   the app hides reports 0), and `useDeviceGestureThresholds` replaces Robolectric's 16 dp touch slop with the framework's 8 dp.
   Without them layouts sat 26 px higher and every drag scrolled 16 px short of the emulator.

@@ -27,4 +27,5 @@
     testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
     -e class dev.apksim.composeapp.NativeLoaderTest
   ```
-- On upstream sync: keep upstream's `futex` once it wakes the thread a bit is for and looks at the clock again.
+- On upstream sync: the priority-inheritance operations beside it are upstream's (its 1166), which left the bits and the
+  far deadline as they were. Keep upstream's `futex` once it wakes the thread a bit is for and looks at the clock again.

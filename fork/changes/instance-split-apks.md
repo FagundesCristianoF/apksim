@@ -10,8 +10,7 @@
   - The manager's file dialog and drop take the same types.
 - Touches:
   - Upstream files changed:
-    - `docker/Dockerfile`: `apk_info.py`
-    - `scripts/docker-build.sh`: the same
+    - `docker/scripts.list`: `apk_info.py`
     - `scripts/package-release.sh`: the same
   - New files of the fork:
     - `scripts/apk_info.py`

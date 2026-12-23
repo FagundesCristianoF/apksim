@@ -1,11 +1,10 @@
-// What the two bionic shims (bionic.c on macOS, linux/bionic_linux.c) share: imports nothing implements, signals, and
-// the dynamic loader's calls.
+// What the two bionic shims (bionic.c on macOS, linux/bionic_linux.c) share: imports nothing implements and the dynamic
+// loader's calls (and bionic_signals.c, which common_lookup asks).
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <jni.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -14,9 +13,6 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
-#ifdef __linux__
-#include <sys/syscall.h>
-#endif
 
 #include "elfloader.h"
 #include "ndk_returns.h"
@@ -39,7 +35,6 @@ static int fail(int host_errno) {
   bionic_set_errno(host_errno);
   return -1;
 }
-static int result(int r) { return r < 0 ? fail(errno) : r; }
 
 // ---------------------------------------------------------------- missing imports
 // An import nobody provides gets a stub: calling it prints the function's name and returns what that function's failure
@@ -227,112 +222,6 @@ void *gles_symbol(const char *name) {
   if (!there) return NULL;
   char *stub = missing_stub(name);
   return stub < stub_table + STUB_SIZE * STUBS ? stub : NULL;
-}
-
-// ---------------------------------------------------------------- signals
-// They belong to the JVM: registering handlers from a library would break it. What an app sets is only remembered, but
-// for Go's handler of a fault in its own code (rawsyscalls.c, raw_handler).
-// Bionic's sigset_t is 8 bytes (glibc's 128, macOS's 4).
-static _Atomic char handled[65];  // has a handler of the app's (or is ignored)
-static int s_sigaction(int s, const void *a, void *o) {
-  if (o) memset(o, 0, 32);
-  if (a && s > 0 && s <= 64) {
-    void *handler = *(void *const *)((const char *)a + 8);  // after the flags
-    handled[s] = handler != NULL;
-#ifdef __APPLE__
-    if (s == 7 || s == 11) raw_handler(s, handler, __builtin_return_address(0));
-#endif
-  }
-  return 0;
-}
-static void *s_signal(int s, void *h) {
-  if (s > 0 && s <= 64) handled[s] = h != NULL;
-  return NULL;
-}
-static int s_sigemptyset(uint64_t *m) { *m = 0; return 0; }
-static int s_sigfillset(uint64_t *m) { *m = ~0ULL; return 0; }
-static int s_sigaddset(uint64_t *m, int s) { *m |= 1ULL << (s - 1); return 0; }
-static int s_sigdelset(uint64_t *m, int s) { *m &= ~(1ULL << (s - 1)); return 0; }
-static int s_sigismember(const uint64_t *m, int s) { return (int)((*m >> (s - 1)) & 1); }
-static int s_sigprocmask(int h, const uint64_t *m, uint64_t *o) {
-  if (o) *o = 0;
-  return 0;
-}
-static int s_sigpending(uint64_t *m) { *m = 0; return 0; }
-
-// What SIGRTMIN and SIGRTMAX are: bionic keeps the first ten real-time signals (32 to 41) for itself (Android 16's; nine
-// before), glibc two. As any other signal's, a handler for one is remembered and never run, on the Mac, which has no such
-// signals, as on Linux: sent to this process with one set it is dropped, without one it is EINVAL on the Mac.
-static int s_sigrtmin(void) { return 42; }
-static int s_sigrtmax(void) { return 64; }
-
-// Linux's signal number as the host's; -1 for one macOS lacks (SIGSTKFLT, SIGPWR, the real-time ones).
-static int signal_a2d(int s) {
-#ifndef __APPLE__
-  return s;
-#else
-  switch (s) {
-    case 7: return SIGBUS;
-    case 10: return SIGUSR1;
-    case 12: return SIGUSR2;
-    case 16: case 30: return -1;
-    case 17: return SIGCHLD;
-    case 18: return SIGCONT;
-    case 19: return SIGSTOP;
-    case 20: return SIGTSTP;
-    case 23: return SIGURG;
-    case 29: return SIGIO;
-    case 31: return SIGSYS;
-    default: return s >= 0 && s < 32 ? s : -1;
-  }
-#endif
-}
-// A signal sent to this process that the app has a handler for would meet the default action here, which ends the
-// process for most: it is dropped. One that ends the process on purpose still does.
-static int dropped(int s) {
-  int fatal = s == 4 || s == 5 || s == 6 || s == 7 || s == 8 || s == 9 || s == 11 || s == 15;  // ILL TRAP ABRT BUS FPE KILL SEGV TERM
-  return s > 0 && s <= 64 && handled[s] && !fatal;
-}
-static int s_kill(int pid, int s) {
-  if (s < 0 || s > 64) return fail(EINVAL);
-  if (pid == getpid() && dropped(s)) return 0;
-  int h = signal_a2d(s);
-  return h < 0 ? fail(EINVAL) : result(kill(pid, h));
-}
-static int s_raise(int s) {
-  if (s < 0 || s > 64) return fail(EINVAL);
-  if (dropped(s)) return 0;
-  int h = signal_a2d(s);
-  return h < 0 ? fail(EINVAL) : result(raise(h));
-}
-static int s_pthread_kill(pthread_t t, int s) {
-  if (s < 0 || s > 64) return EINVAL;  // 22 on both
-  if (dropped(s)) return 0;
-  int h = signal_a2d(s);
-  return h < 0 ? EINVAL : bionic_errno_to_android(pthread_kill(t, h));
-}
-// macOS has no tgkill, and no thread for a Linux tid: nothing is sent there.
-static int s_tgkill(int tgid, int tid, int s) {
-  if (s < 0 || s > 64) return fail(EINVAL);
-#ifdef __linux__
-  if (tgid != getpid() || !dropped(s)) return result((int)syscall(SYS_tgkill, tgid, tid, s));
-#endif
-  return 0;
-}
-static const char *const signal_names[65] = {
-    [1] = "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "BUS", "FPE", "KILL", "USR1", "SEGV", "USR2", "PIPE", "ALRM", "TERM",
-    "STKFLT", "CHLD", "CONT", "STOP", "TSTP", "TTIN", "TTOU", "URG", "XCPU", "XFSZ", "VTALRM", "PROF", "WINCH", "IO", "PWR", "SYS"};
-static const char *const signal_texts[65] = {
-    [1] = "Hangup", "Interrupt", "Quit", "Illegal instruction", "Trap", "Aborted", "Bus error", "Floating point exception",
-    "Killed", "User signal 1", "Segmentation fault", "User signal 2", "Broken pipe", "Alarm clock", "Terminated", "Stack fault",
-    "Child exited", "Continue", "Stopped (signal)", "Stopped", "Stopped (tty input)", "Stopped (tty output)",
-    "Urgent I/O condition", "CPU time limit exceeded", "File size limit exceeded", "Virtual timer expired",
-    "Profiling timer expired", "Window size changed", "I/O possible", "Power failure", "Bad system call"};
-static char *s_strsignal(int s) {
-  static __thread char text[32];
-  if (s > 0 && s < 32) return (char *)signal_texts[s];
-  snprintf(text, sizeof text, s >= 32 && s <= 64 ? "Real-time signal %d" : "Unknown signal %d", s >= 32 && s <= 64 ? s - 32 : s);
-  return text;
 }
 
 // ---------------------------------------------------------------- dynamic loader, for libraries that look things up
@@ -591,18 +480,7 @@ static char *s_getenv(const char *name) {
   return getenv(name);
 }
 
-// ---------------------------------------------------------------- FORTIFY's names
-// What NDK code built with FORTIFY calls instead of poll, recvfrom, umask and the rest when the compiler knew the
-// buffer's size (Cronet, WebRTC and most of what is built with _FORTIFY_SOURCE=2). As in bionic, a call that would go
-// past that size ends the process; any other is the plain call, made through the shim's own function of that name, so
-// addresses, flags and folders are converted as in one that was not fortified. The older ones (memcpy to readlink)
-// are in each host's file.
-static void fortify_fatal(const char *fn, size_t n, size_t c) {
-  fprintf(stderr, "F/libc: FORTIFY: %s: prevented %zu-byte access past a %zu-byte buffer\n", fn, n, c);
-  abort();
-}
-// The shim's function [name], looked up once.
-#define SHIM(type, name) ({ static _Atomic(void *) at; void *f_ = atomic_load(&at); if (!f_) atomic_store(&at, f_ = bionic_lookup(name)); (type)f_; })
+// ---------------------------------------------------------------- libc's names that neither host's file has
 // pthread_cleanup_push and pop, which are macros over these two, with the caller's 24 bytes for the entry. An exiting
 // thread runs what is left, before its keys' destructors.
 typedef struct Cleanup { struct Cleanup *before; void (*run)(void *); void *arg; } Cleanup;
@@ -619,66 +497,12 @@ static void s_pthread_exit(void *result) {
   while (cleanups) s_cleanup_pop(cleanups, 1);
   pthread_exit(result);
 }
-struct pollfd;
-// bionic's nfds_t is an unsigned int, its sigset_t 8 bytes.
-static int s_ppoll(struct pollfd *fds, unsigned n, const struct timespec *t, const uint64_t *mask) {
-#ifdef __linux__
-  // The kernel writes what is left of the time to its argument, which is the caller's const one.
-  struct timespec left = t ? *t : (struct timespec){0};
-  return result((int)syscall(SYS_ppoll, fds, n, t ? &left : NULL, mask, sizeof *mask));
-#else
-  if (t && (t->tv_sec < 0 || t->tv_nsec < 0 || t->tv_nsec > 999999999)) return fail(EINVAL);
-  // No such call on macOS: poll, whose milliseconds are the time rounded up. The signal mask is the JVM's (rawsyscalls.c).
-  int ms = !t ? -1 : t->tv_sec > 2000000 ? 2000000000 : (int)(t->tv_sec * 1000 + (t->tv_nsec + 999999) / 1000000);
-  return SHIM(int (*)(struct pollfd *, unsigned, int), "poll")(fds, n, ms);
-#endif
-}
-enum { POLLFD_SIZE = 8 };
-static int s_ppoll_chk(struct pollfd *fds, unsigned n, const struct timespec *t, const uint64_t *mask, size_t c) {
-  if (c / POLLFD_SIZE < n) fortify_fatal("ppoll", (size_t)n * POLLFD_SIZE, c);
-  return s_ppoll(fds, n, t, mask);
-}
-static ssize_t s_pread64_chk(int fd, void *b, size_t n, int64_t at, size_t c) {
-  if (n > c) fortify_fatal("pread64", n, c);
-  return SHIM(ssize_t (*)(int, void *, size_t, int64_t), "pread64")(fd, b, n, at);
-}
-static ssize_t s_pwrite64_chk(int fd, const void *b, size_t n, int64_t at, size_t c) {
-  if (n > c) fortify_fatal("pwrite64", n, c);
-  return SHIM(ssize_t (*)(int, const void *, size_t, int64_t), "pwrite64")(fd, b, n, at);
-}
-static ssize_t s_readlinkat_chk(int dir, const char *path, char *b, size_t n, size_t c) {
-  if (n > c) fortify_fatal("readlinkat", n, c);
-  return SHIM(ssize_t (*)(int, const char *, char *, size_t), "readlinkat")(dir, path, b, n);
-}
-static ssize_t s_recvfrom_chk(int s, void *b, size_t n, size_t c, int flags, void *from, void *from_size) {
-  if (n > c) fortify_fatal("recvfrom", n, c);
-  return SHIM(ssize_t (*)(int, void *, size_t, int, void *, void *), "recvfrom")(s, b, n, flags, from, from_size);
-}
-static ssize_t s_sendto_chk(int s, const void *b, size_t n, size_t c, int flags, const void *to, unsigned to_size) {
-  if (n > c) fortify_fatal("sendto", n, c);
-  return SHIM(ssize_t (*)(int, const void *, size_t, int, const void *, unsigned), "sendto")(s, b, n, flags, to, to_size);
-}
-static char *s_getcwd_chk(char *b, size_t n, size_t c) {
-  if (n > c) fortify_fatal("getcwd", n, c);
-  return SHIM(char *(*)(char *, size_t), "getcwd")(b, n);
-}
-static mode_t s_umask_chk(mode_t mode) {
-  if ((mode & 0777) != mode) {
-    fprintf(stderr, "F/libc: FORTIFY: umask: called with invalid mask %o\n", (unsigned)mode);
-    abort();
-  }
-  return umask(mode);
-}
 static void *s_mempcpy(void *d, const void *s, size_t n) { return (char *)memcpy(d, s, n) + n; }
-static void *s_mempcpy_chk(void *d, const void *s, size_t n, size_t c) {
-  if (n > c) fortify_fatal("mempcpy", n, c);
-  return s_mempcpy(d, s, n);
-}
-static void *s_memrchr_chk(const void *s, int ch, size_t n, size_t c) {
-  if (n > c) fortify_fatal("memrchr", n, c);
-  const unsigned char *p = s;
-  while (n--) if (p[n] == (unsigned char)ch) return (void *)(p + n);
-  return NULL;
+// FORTIFY's stpncpy: as in bionic, a call that would go past the size the compiler knew ends the process. The other
+// checked names are in each host's file, and on macOS the sockets' in bionic_net.c.
+static void fortify_fatal(const char *fn, size_t n, size_t c) {
+  fprintf(stderr, "F/libc: FORTIFY: %s: prevented %zu-byte access past a %zu-byte buffer\n", fn, n, c);
+  abort();
 }
 static char *s_stpncpy_chk2(char *d, const char *s, size_t n, size_t dst_size, size_t src_size) {
   if (n > dst_size) fortify_fatal("stpncpy", n, dst_size);
@@ -689,29 +513,18 @@ static char *s_stpncpy_chk2(char *d, const char *s, size_t n, size_t dst_size, s
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 void *common_lookup(const char *name) {
+  void *signals = signals_lookup(name);
+  if (signals) return signals;
   static const Entry table[] = {
       E("dlopen", s_dlopen), E("dlsym", s_dlsym), E("dlvsym", s_dlvsym), E("dlclose", s_dlclose), E("dlerror", s_dlerror),
       E("android_dlopen_ext", s_dlopen_ext),
       E("__loader_dlopen", loader_dlopen), E("__loader_android_dlopen_ext", open_ext), E("__loader_dlsym", symbol),
       E("__loader_dlvsym", loader_dlvsym), E("__loader_dlclose", s_dlclose), E("__loader_dlerror", s_dlerror),
-      E("sigaction", s_sigaction), E("sigaction64", s_sigaction), E("signal", s_signal), E("bsd_signal", s_signal),
-      E("sigemptyset", s_sigemptyset), E("sigemptyset64", s_sigemptyset), E("sigfillset", s_sigfillset), E("sigfillset64", s_sigfillset),
-      E("sigaddset", s_sigaddset), E("sigaddset64", s_sigaddset), E("sigdelset", s_sigdelset), E("sigdelset64", s_sigdelset),
-      E("sigismember", s_sigismember), E("sigismember64", s_sigismember), E("sigpending", s_sigpending),
-      E("sigprocmask", s_sigprocmask), E("sigprocmask64", s_sigprocmask), E("pthread_sigmask", s_sigprocmask), E("pthread_sigmask64", s_sigprocmask),
-      E("kill", s_kill), E("raise", s_raise), E("pthread_kill", s_pthread_kill), E("tgkill", s_tgkill), E("strsignal", s_strsignal),
-      E("__libc_current_sigrtmin", s_sigrtmin), E("__libc_current_sigrtmax", s_sigrtmax),
-      E("sys_siglist", signal_texts), E("sys_signame", signal_names),
       E("__android_log_is_loggable", s_log_is_loggable), E("__android_log_is_loggable_len", s_log_is_loggable_len),
       E("__android_log_set_minimum_priority", s_log_set_minimum), E("__android_log_get_minimum_priority", s_log_get_minimum),
       E("getenv", s_getenv),
       E("__pthread_cleanup_push", s_cleanup_push), E("__pthread_cleanup_pop", s_cleanup_pop), E("pthread_exit", s_pthread_exit),
-      E("ppoll", s_ppoll), E("ppoll64", s_ppoll), E("mempcpy", s_mempcpy),
-      E("__ppoll_chk", s_ppoll_chk), E("__ppoll64_chk", s_ppoll_chk),
-      E("__pread64_chk", s_pread64_chk), E("__pwrite64_chk", s_pwrite64_chk), E("__readlinkat_chk", s_readlinkat_chk),
-      E("__recvfrom_chk", s_recvfrom_chk), E("__sendto_chk", s_sendto_chk), E("__getcwd_chk", s_getcwd_chk),
-      E("__umask_chk", s_umask_chk), E("__mempcpy_chk", s_mempcpy_chk), E("__memrchr_chk", s_memrchr_chk),
-      E("__stpncpy_chk2", s_stpncpy_chk2),
+      E("mempcpy", s_mempcpy), E("__stpncpy_chk2", s_stpncpy_chk2),
   };
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;

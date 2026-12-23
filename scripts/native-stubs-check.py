@@ -24,8 +24,8 @@ def host_same():
     return sorted(so.answered(sys.platform == "darwin", arch) - so.shim_symbols(sys.platform == "darwin", arch))
 
 
-# The JVM's own table, kept before an app could replace a thread's: jnibridge*.c's and atrace.c's.
-JVMS_TABLE = {"jni_orig", "jni"}
+# The JVM's own table, kept before an app could replace a thread's: jnibridge*.c's, atrace.c's and jniclasses.h's.
+JVMS_TABLE = {"jni_orig", "jni", "jni_classes.jvm"}
 VARIADIC_JNI = re.compile(r"([\w.\]]+)\s*\)?\s*->\s*((?:Call\w*Method|NewObject)V?)\s*\(")
 # Literals too, so that the /* of a "*/*" starts no comment.
 COMMENT_OR_LITERAL = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'""", re.S)
@@ -42,7 +42,8 @@ def jni_table_checks(check):
              "(*t->env)->CallNonvirtualIntMethod (t->env, o, c, m);", "(*envs[0])\n  ->NewObjectV(e, c, m, a);",
              'x = @"*/*"; (*env)->CallVoidMethod(env, o, m); /* c */', """c = '"'; (*env)->CallVoidMethod(env, o, m); // " """]
     right = ["(*env)->CallVoidMethodA(env, o, m, a);", "jni_orig->CallVoidMethod(env, o, m);", "jni->NewObject(env, c, m);",
-             "(*env)->NewObjectA(env, c, m, a);", "(*env)->NewObjectArray(env, 1, c, 0);", "// (*env)->CallVoidMethod(env, o, m)"]
+             "jni_classes.jvm->CallStaticObjectMethod(env, c, m);", "(*env)->NewObjectA(env, c, m, a);",
+             "(*env)->NewObjectArray(env, 1, c, 0);", "// (*env)->CallVoidMethod(env, o, m)"]
     check("a variadic JNI call is seen", [s for s in wrong if not variadic_jni(s)], [])
     check("and nothing else is", [s for s in right if variadic_jni(s)], [])
     sources = sorted(p for p in (ROOT / "native").rglob("*") if p.suffix in (".c", ".h", ".m", ".mm", ".cc", ".cpp"))
@@ -231,6 +232,14 @@ def checks(path):
     check("tgkill with signal 0 is 0", tgkill(*me, 0), 0)
     C.CFUNCTYPE(C.c_void_p, C.c_int, C.c_void_p)(lib.common_lookup(b"signal"))(10, 4096)
     check("tgkill of a handled SIGUSR1 is dropped", tgkill(*me, 10), 0)
+    # What a library blocks is kept beside the host's mask, which is HotSpot's (bionic_signals.c).
+    mask = lambda how, new, old: C.CFUNCTYPE(C.c_int, C.c_int, C.c_void_p, C.c_void_p)(lib.common_lookup(b"pthread_sigmask"))(how, new, old)
+    host = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    full, old, now = C.c_uint64(MINUS_ONE), C.c_uint64(), C.c_uint64()
+    check("every signal blocked", (mask(2, C.addressof(full), C.addressof(old)), mask(0, None, C.addressof(now))), (0, 0))
+    check("is a mask without KILL, STOP and bionic's", now.value, MINUS_ONE & ~(1 << 8 | 1 << 18 | 0x3FF << 31))
+    check("and the host's is as it was", signal.pthread_sigmask(signal.SIG_BLOCK, []), host)
+    mask(2, C.addressof(old), None)
     child = os.fork()
     if not child:
         tgkill(os.getpid(), threading.get_native_id() if sys.platform == "darwin" else os.getpid(), 6)

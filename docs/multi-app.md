@@ -149,6 +149,7 @@ it finishes, or Back leaves its last activity, the first app slides back. A resu
 Activity Result APIs) comes back to the requester, and RESULT_CANCELED when the other app ends without answering. An
 activity that is not exported is refused (by the app that has it too, whatever the sender says): a request is answered
 RESULT_CANCELED, where a device would throw SecurityException. Only the app a request went to can answer it.
+A request to pick a file or a photo opens another app that has a filter for it; the Mac's file panel is for one nothing else answers.
 Leaving the other app, or switching through a third app, while a request is still pending does not deliver a result:
 the request stays open until that app answers or ends. The requester then gets exactly one callback, and another
 switch does not deliver it again. `scripts/crossapp-check.py` checks this on the headless protocol path (it stands in
@@ -222,8 +223,8 @@ flags reach the service's app (they travel in the intent and are taken out befor
 BIND_AUTO_CREATE waits there for the service to be created, as on a device; the service's app is still started for it.
 
 Not done yet: a bare file descriptor in a Parcel (`Parcel.writeFileDescriptor`; Robolectric's Parcel holds one as its
-number, so the other app reads a number that means nothing in its process) and a ParcelFileDescriptor made from one
-(`fromFd`, `adoptFd`, `dup(FileDescriptor)`), which crosses as that number, and a service's binders released when no other app holds them (an
+number, so the other app is told of none: `readFileDescriptor` is null) and a ParcelFileDescriptor made from one
+(`fromFd`, `adoptFd`, `dup(FileDescriptor)`), which the other app gets but cannot read, and a service's binders released when no other app holds them (an
 app keeps each binder it handed out until it ends).
 
 ### Broadcasts across apps

@@ -193,6 +193,14 @@
                 <data android:scheme="apksim" android:host="crossapp" />
             </intent-filter>
         </activity>
+        <!-- A picker of this app's own (PickerDiscoveryTest, scripts/crossapp-check.py). -->
+        <activity android:name=".SamplePickerActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.PICK" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/vnd.apksim.sample" />
+            </intent-filter>
+        </activity>
         <!-- apksim://timer: SystemClock against the wall clock, and onUserInteraction per input path (scripts/timer-check.py). -->
         <activity android:name=".TimerActivity" android:exported="true">
             <intent-filter>
@@ -487,6 +495,15 @@
                 <data android:scheme="apksim" android:host="install" />
             </intent-filter>
         </activity>
+        <!-- apksim://started-service: a service bound and started is one instance. -->
+        <activity android:name=".StartedServiceActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="started-service" />
+            </intent-filter>
+        </activity>
         <!-- apksim://camera[?mode=compatible]: a CameraX preview and analysis of the front camera's frames. -->
         <activity android:name=".CameraActivity" android:exported="true">
             <intent-filter>
@@ -636,6 +653,7 @@
             android:process=":other" android:exported="false" />
         <service android:name=".UploadService" android:exported="false" />
         <service android:name=".NullBindingService" android:exported="false" />
+        <service android:name=".StartedService" android:exported="false" />
         <service android:name=".BinderService" android:exported="false" />
         <service android:name=".SingletonBinderService" android:exported="false" />
         <service android:name=".ReceivingService" android:exported="false" />

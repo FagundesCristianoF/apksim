@@ -5,7 +5,7 @@ one file for each change of behavior the fork carries, so that whoever brings in
 still be true afterwards, and how to prove it. Git shows which lines differ; it does not say why, or what a conflict
 must not lose.
 
-- Last upstream commit synced: `e9ed98776f64f1b91a450d05ae8f68fba3265da9` (2026-12-23, upstream 1192)
+- Last upstream commit synced: `d3789fdf3974a6535b1fbc5ffdd66fd552bc9001` (2026-12-22, upstream 1151)
 
 That is `git merge-base origin/main upstream/main`, with `upstream` a remote for aglose/apksim.
 
@@ -74,4 +74,10 @@ changes an entry, or moves a file.
 
 ## Dropped changes
 
-None yet. One line each: the change, its pull request, the sync that dropped it, and why.
+One line each: the change, its pull request, the sync that dropped it, and why.
+
+- `registerFrameCommitCallback` is answered (#45): dropped in the sync to d3789fdf, upstream merged the same code as its 1152.
+- The keyboard's insets belong to the window that has the input (#44): dropped in the sync to d3789fdf, upstream merged the
+  same code as its 1151.
+- React Native timers under another package stay on the frame clock (#42): dropped in the sync to d3789fdf, upstream merged
+  the same code as its 1150.

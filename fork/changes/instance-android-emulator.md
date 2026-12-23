@@ -21,7 +21,7 @@
   - A backup goes back into its own instance only. There is no clone.
 - Touches:
   - Upstream files changed:
-    - `docker/Dockerfile`, `scripts/docker-build.sh`, `scripts/package-release.sh`: `android_emulator.py` beside `instance.py`
+    - `docker/scripts.list`, `scripts/package-release.sh`: `android_emulator.py` beside `instance.py`
     - `scripts/run-quick-checks.py`: the check
     - `docs/internals/adb.md`: where the emulator instances' ports are
     - `docs/internals/scripts-docs-ci.md`: the check

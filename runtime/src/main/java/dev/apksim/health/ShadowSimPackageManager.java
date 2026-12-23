@@ -34,7 +34,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   private static final java.util.Map<String, CachedSigners> cachedSigners = new java.util.concurrent.ConcurrentHashMap<>();
 
   /**
-   * The certificate of a package that is not there as an APK (the stand-in browser and WebView): apksim's own, whose
+   * The certificate of a package that is not there as an APK (the stand-in browser, documents app and WebView): apksim's own, whose
    * subject is "apksim stand-in package". Such a package is not its namesake, so it does not name the namesake's signer:
    * an app that checks for that one is told no. Its key was not kept, so nothing else can be signed with it.
    */
@@ -142,6 +142,27 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
       @org.robolectric.annotation.ClassName("android.content.pm.PackageManager$PackageInfoFlags") Object flags)
       throws PackageManager.NameNotFoundException {
     return getPackageInfo(versioned, (int) ((PackageManager.PackageInfoFlags) flags).getValue());
+  }
+
+  /**
+   * An app's icon, its own drawable or the system's default one, unless a test set one (setApplicationIcon).
+   * Robolectric answers only what was set: NameNotFoundException or null for every other package, the app's own too,
+   * so an app that shows its icon, or lists the installed ones, got none.
+   */
+  @Implementation
+  @Override
+  protected android.graphics.drawable.Drawable getApplicationIcon(android.content.pm.ApplicationInfo info)
+      throws PackageManager.NameNotFoundException {
+    java.util.Map<String, android.graphics.drawable.Drawable> set = org.robolectric.util.ReflectionHelpers.getStaticField(
+        org.robolectric.shadows.ShadowPackageManager.class, "applicationIcons");
+    android.graphics.drawable.Drawable icon = set.get(info.packageName);
+    return icon != null ? icon : info.loadIcon(RuntimeEnvironment.getApplication().getPackageManager());
+  }
+
+  @Implementation
+  @Override
+  protected android.graphics.drawable.Drawable getApplicationIcon(String packageName) throws PackageManager.NameNotFoundException {
+    return getApplicationIcon(getApplicationInfo(packageName, 0));
   }
 
   /** No instant app: no cookie (Robolectric's IPackageManager throws for the question). */

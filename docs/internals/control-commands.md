@@ -5,16 +5,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 
 ## Control commands
 
-Control commands: `tap x y`, `swipe x1 y1 x2 y2 [ms]` (a finger moving over ms of real time, 300 by default as `input swipe`, lifting in the same turn as the last move (#948) so the release
-velocity flings as on a device; Host's `Drag` follows the clock, not a count of queued events; before 2026-11-13 it held
-120 ms before every lift, so a timed swipe never flung), `drag x1 y1 x2 y2 [ms]` (the same path, then still at the end for 120 ms and 24 moves, or 250 ms, before lifting:
+Control commands: `tap x y`, `swipe x1 y1 x2 y2 [ms]` (a finger moving over ms of the app's time and of real time, whichever takes longer, 300 by default as `input swipe`, lifting in the same turn as the last move (#948) so the release
+velocity flings as on a device; Host's `Drag` follows the clock, not a count of queued events: the app's clock, which also stamps each move, and after a turn that took long
+the moves missed meanwhile go out as the event's history, 8 ms apart, as a device's do; before 2026-11-13 it held
+120 ms before every lift, so a timed swipe never flung), `drag x1 y1 x2 y2 [ms]` (the same path, then still at the end for 120 ms of the app's time and 24 moves, or 250 ms, before lifting:
 no fling, so a scroll by the same distance every time; what screenshot specs, crawl.py and the MCP swipe tool send. Its
 moves are a fixed series of points, one per 8.3 ms of MS, one per loop turn, not read off the clock: a list that takes
 a touch over at the slop starts from the first sample past it, which the clock put anywhere within a step; and
 Robolectric's VelocityTracker reads its last 20 samples in 200 ms, so a 120 ms hold of ~16 moves still flung. The same
 drag landed up to ~50 px apart before. On a screen slower than 120 fps the moves take longer than MS (a turn each: a
 300 ms drag at 20 fps ~1.8 s), and a drag under the touch slop stays down ~0.5 s, near a long press; `scripts/drag-check.py`, in ci-smoke.sh),
-`wheel x y amount`, `type text`, `key NAME [count] [ctrl|shift|alt|meta]` (e.g. `key A 1 ctrl`, `key DEL 5`), `back`,
+`wheel x y amount`, `type text`, `key NAME [count] [ctrl|shift|alt|meta|numlock|capslock]` (e.g. `key A 1 ctrl`, `key DEL 5`; the number pad's digits type only with `numlock`), `back`,
 `paste`, `shot file.png` (on round watches, `Host.saveFrame` applies `FrameStream.roundMask` to a private copy, also for first-frame `--shot`), `shot --raw file.png` (all app pixels, including corners), `shot --skin file.png` (in the skin's frame), `wshot file.ppm` (the real window, captured in-process, or its content layers without chrome when WindowServer has no image for a parked canvas window), `activity`, `stack` (the activity stack from the top, `Class=resumed|paused|stopped|finishing; ...`, or `none`; `adb shell dumpsys activity` reads it), `windows`
 (each window's position, size, focus, visibility and owning activity with its lifecycle flags, e.g.
 `.MainActivity{stopped}`), `viewtree [FILE]` (`ViewTree`: every view of every window, indented: class, id name, screen
@@ -37,12 +38,17 @@ last call, then what reached the screen per display vsync, GPU fallbacks by reas
 `profile [save|startup|counts FILE]` (`ProfileRecorder`; with `--record-profile FILE`): the Baseline Profile being recorded, docs/baseline-profile.md "Commands"; one of the commands the ANR watchdog takes for Host's own work.
 `trace [status | start [FILE] [--samples [MS]] | stop [FILE]]` (`trace/PerfettoTracer`; also `--trace FILE [--trace-samples]`): starts/stops in-process Perfetto tracing (`android.os.Trace`, `com.android.internal.dev.perfetto.sdk.PerfettoTrace`, native `ATrace_*`, `Host`/`HwRenderer` spans, optional runnable-thread stack samples) and writes a `.perfetto-trace` protobuf (recording.md); host-owned in `Watchdog`.
 `deps [reset|read|mark|resources [all]|start [resources]]` (`dex.Probes`, `ResourceHits`; with `--jvm -Dapksim.deps=true`): the app classes whose code ran and the resources resolved since the last reset or `restart` (each `restart` opens a span), and the app-start span; `crawl.py --record-deps` reads them per screen (docs/crawl.md "Per-screen dependencies").
+Input commands (`tap`, `swipe`, `type`, `key`, `back`...) are answered once queued, and Host's loop dispatches them on its next turns.
+A command that starts an activity (`open`, `system deliver`, `notifications open|action`) runs and is answered after the input queued before it, and what that input posted (Back on the root activity only posts the way to the home screen: an `open` read in the turn that dispatched it was started behind that screen), at most 20 s later (then it runs anyway, with a log line); every other command, and other clients' reads, run at once, a gesture or a long `type` going on or not, and `restart` drops what is queued, answering such an `open` with an error. Before (issue 1178) an `open` read in the same loop turn as a `back` just answered covered the screen it was for, and Back was lost.
+Back, keys and text sent before a new activity's window has its first layout wait for it (`Host.windowTakes`), 5 s at most, as a device's input dispatcher does; with no window to wait for they are dropped, and the log says so (`[apksim] no window takes keys: dropped ...`). Behind the home or lock screen they are dropped silently, and touches do not wait. `scripts/input-order-check.py`.
 For screenshot tests (docs/snapshots.md): `settle [MAX_MS] [QUIET_MS] [HORIZON_MS]` (answers once nothing is queued,
 dirty or wanting a frame (a vsync requested for HORIZON_MS with no frame drawn, as an open Compose Popup's position polling does, is ignored and the answer says so: issue 612, `Host.busy`) and no main-thread message is due within HORIZON_MS (not counting a caret blink or AndroidX ProfileInstaller's delayed startup write), for QUIET_MS of real time with no frame
 drawn; else `error: not settled ...: REASON` ("a frame is wanted" says what wants it when it can: `: a spinning ProgressBar #id at X,Y`, or `: animators running: ...`); while the app is in the background (`home`, `lock`, Back on the root launcher activity) nothing draws and either answer ends `(app in background: ...)`: match the `settled`/`error:` prefix, as mcp.py does), `restart [URL]` (every activity destroyed, the start activity (launcher or
 `--activity`) or the URL's started fresh: no saved state, ViewModels cleared), `diff GOLDEN ACTUAL [MAP] [DELTA]` (pixels differing by more
 than DELTA, and a difference map), `clock [ISO|epoch-ms|real]` (the app's wall clock starts there and runs on).
-`back` on the last activity finishes it and the process exits a second later (`[apksim] exit 0: the last activity,
+`back` is input, dispatched a loop turn after its answer: a command read in that same turn (`open` straight after it, on a busy
+machine) runs first, and Back then closes what it opened; put a `wait` between them. `back` on the last activity finishes
+it and the process exits a second later (`[apksim] exit 0: the last activity,
 ...`, see `Exits`): there is no soft keyboard for it to dismiss. Except on the task's root activity when it was started
 from the launcher intent (MAIN/LAUNCHER, the only activity in the stack) and nothing handles back: as on Android 12+
 (`ActivityClientController.onBackPressed` -> `moveTaskToBack`) the task goes to the back, as `home` does without
@@ -107,7 +113,11 @@ Compose apps need a `recreate`), `a11y [show]` (unlabeled controls, touch target
 (answers a document/photo picker). Activities started for a result now get one (`ActivityResults`): an in-app
 activity's setResult when it finishes; OPEN_DOCUMENT/GET_CONTENT/PICK/PICK_IMAGES open the Mac file panel (sheet;
 headless: `pick`) and return `content://dev.apksim.files/N/NAME` (`PickedFiles`: name, size, stream); anything else
-leaving the app answers RESULT_CANCELED. The launcher sandbox blocks ~/Documents and ~/Desktop, so pick from
+leaving the app answers RESULT_CANCELED. They resolve to a stand-in for the system's documents app (`InstallState.standInPicker`), as
+libraries ask before they open one (Flutter's file_picker: "Can't find a valid activity to handle the request"; `PickerDiscoveryTest`). A pick from the images or videos resolves with a type or by MediaStore's collection alone (Robolectric's PackageManager does not ask the provider for its type). ACTION_CREATE_DOCUMENT (saving a file)
+and ACTION_OPEN_DOCUMENT_TREE (a folder) are not done, and resolve to nothing. The stand-in is a system package named Files and comes last (priority -1; a
+device's has 100, and offers the others' pickers inside it): the app's own picker for the type opens before it, then another app's under `apksim os`, also
+one its PackageManager does not show (`Host.updateActivityStack`; `crossapp-check.py`), and only then the file panel. The launcher sandbox blocks ~/Documents and ~/Desktop, so pick from
 Downloads. ACTION_SEND (and choosers) go to the Mac share menu and the log.
 Background work (`BackgroundWork`): started services run (and stop on stopSelf), JobScheduler jobs run once their
 delay passes (charging/idle ones wait for `jobs run ID`; WorkManager rides on this), in a JobService or in any service
@@ -134,8 +144,12 @@ a Kotlin connection's non-null parameters threw on (a running instance died on i
 `BindServiceTest`). Broadcasts (`ShadowSimBroadcastReceiver`, issue 452): each ordered delivery to a registered receiver has its own
 PendingResult. Robolectric sets it on the receiver object when the delivery is queued, so two ordered broadcasts
 (`sendOrderedBroadcast`, `am broadcast`) queued to one receiver before either ran both finished the second's and the
-second `finish()` threw "Broadcast already finished", ending the app (`BroadcastQueueTest`). A bound service is not the
-instance startService runs, and an `android:process` service gets its local binder, not a proxy.
+second `finish()` threw "Broadcast already finished", ending the app (`BroadcastQueueTest`). In a running
+instance startService runs the instance that is bound (`BoundServices.start`): it outlives its bindings, and after
+stopSelf or stopService it lives until the last BIND_AUTO_CREATE one goes (`apksim://started-service`). Starts and stops
+are posted to the main looper as binds are, so all four take effect in the order the app called them. Not done: `stopSelf(id)`
+stops whatever the id, and the messaging service `push` binds is an instance of its own. An
+`android:process` service gets its local binder, not a proxy.
 `push key=value...` or `push {"data":{..},"notification":{..}}` delivers an FCM message as Play Services would: the
 c2dm RECEIVE broadcast to the app's FCM receiver, with the messaging service pre-bound (Robolectric connects a binding
 only to a registered binder). Checked with the owner's app: its messaging service posts the alert.
@@ -281,8 +295,9 @@ thread.
 connected, so no soft keyboard by default; with it on (Device > Software Keyboard Cmd+K, `--soft-keyboard`) a focused
 text field raises a drawn keyboard and the app gets real IME insets (imePadding/adjustResize), Back closes it first.
 If a transparent editor opens while the keyboard is up, `SoftKeyboard.tick` removes the IME source from
-the previous window and installs it on the new one. Tick, show and hide all use `Host.keyTarget`,
-so a non-focusable popup above the editor cannot take its insets. On `apksim://dialogs?ime=1`, open the editor and check its visible frame, then press Back
+the previous window and installs it on the new one. Tick, show and hide use the same focusable window search as
+keys, skipping `FLAG_ALT_FOCUSABLE_IM` too. A plain confirmation alert takes keys but leaves the keyboard
+with the editor below it. A resize updates both the IME frame and the keyboard drawn by the Mac window. On `apksim://dialogs?ime=1`, open the editor and check its visible frame, then press Back
 to hide the keyboard and again to close the editor. The visible frame underneath should return to its previous height.
 `rotary N [COUNT [INTERVAL_MS]]` (the crown, `SOURCE_ROTARY_ENCODER`/`AXIS_SCROLL`; the wheel sends it on a watch device).
 Each repeat is a separate event at display centre, at least 20 ms apart by default.
@@ -304,12 +319,12 @@ tests). Only the activity API is implemented (not `Controller.setAmbientSupportL
 or other Wear SDK managers). Transitions are immediate (`onEnterAmbient(..., true)`). The runtime jar precedes APK classes and `ClassCache.keyPart`
 already covers the SDK classes outside `dev/apksim`. `--device watch|watch-small|watch-large`: round
 (qualifier `round`), UI_MODE_TYPE_WATCH, `android.hardware.type.watch`, no bars; `FrameStream.roundMask` clears the corners of
-streamed frames and default `shot` / first-frame `--shot` captures (unless `shot --raw`). Not done: a round mask in the Mac window, tiles and complications, a Wear test app.
+streamed frames and default `shot` / first-frame `--shot` captures (unless `shot --raw`). Not done: a round mask in the Mac window, tiles and complications.
 `bars [status on|off|toggle] [nav gesture|buttons|off|toggle]` (`SystemBars`; `buttons`: three-button navigation, a
 48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
 so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and
 Settings.Secure navigation_mode 0, 2 with gestures; `SystemBarsTest.threeButtonNavigationIsA48dpBar`; Device > Status Bar / Navigation Bar,
-`--status-bar on|off`, `--nav-bar gesture|off`): which system bars the device has, overriding the `--device` preset
+`--status-bar on|off`, `--nav-bar gesture|buttons|off`): which system bars the device has, overriding the `--device` preset
 (phone, foldable, tablet: both; desktop, TV: neither) and kept across `device` switches. A bar that is off is not drawn
 and gets no inset (Robolectric's `SystemUi` behaviour NO_STATUS_BAR / NO_NAVIGATION_BAR), as on a device without it;
 `bars` alone says what the app sees ("status on (hidden by the app), nav gesture (shown)"). The app hiding the bars needs
@@ -328,7 +343,13 @@ The Android Keystore (`SimKeyStore`, provider "AndroidKeyStore": KeyStore includ
 `getEntry`/`setEntry`/`entryInstanceOf` without entry passwords, AES/HMAC KeyGenerator, EC/RSA
 KeyPairGenerator with KeyGenParameterSpec) is a test keystore: keys, their certificate chains and trusted certificates
 persist in the app's data folder in the clear and no use restriction is enforced (`scripts/check-simkeystore.sh`,
-`SimKeyStoreCheck`). A generated pair's certificate is a stand-in with only its public key.
+`SimKeyStoreCheck`). A generated pair's certificate is a stand-in with only its public key. Its keys are ordinary
+JDK keys, so its second provider, "AndroidKeyStoreBCWorkaround" (`KeyStoreCiphers`: the ciphers, MACs and signatures that work on the store's
+keys, which some libraries name in `Cipher.getInstance`), passes each to the first of the other providers that takes the key
+(Bouncy Castle's AES takes a key that does not call itself AES, the JDK's does not). It serves only who names it: a request that names no provider
+(but see `KeyStoreCiphers` for one asked about itself before it has a key) tries the others anyway, and once went round through this one to a StackOverflowError with a key they all refuse. Without it Flutter's secure storage plugin threw
+NoSuchProviderException at its first read, and an app waiting for it showed a spinner for good
+(`KeyStoreTest.keystoreKeysWorkWithTheWorkaroundProvidersCiphers`, `aKeyNoCipherTakesIsRefusedAndAKeyOneTakesWorks`).
 `record` without a Mac window (headless, Linux) writes Motion-JPEG `.avi` (`MjpegRecorder`, 30 fps, Android's JPEG
 encoder); with a window `.mov` H.264, or `.avi` if the file name says so. Configuration changes recreate activities as on a device (state not in
 `rememberSaveable`/`onSaveInstanceState` resets). A command that throws answers `error: ...` instead of ending the app.
@@ -371,9 +392,14 @@ erase with each slot's `<slot>.device/` (its /sdcard and Settings values, `SlotD
 `scripts/ctl.py list` / `ctl.py [@PID|@PORT|@APKNAME] CMD [ARGS] [';' CMD...]` finds running instances by themselves
 (each writes `work/tmp/<pid>/control.port`, and `launch.info` with APK, device and launch owner); `--control auto` takes a free port.
 `ctl.py` (for a chain of commands) and `drive.py` print the length instead of the text of `type`, `type64`, `autofill fill`,
-`devpush` (not its package), the last word (the extras) of `system deliver|result|bind|broadcast`, `clipboard set` and `auth`: the list the instance's own
-log line uses (`Host`), plus the last two. `scripts/control-echo-check.py` (CI quick check, a fake control socket) keeps both clients to it;
-both end with 1 and name the command on stderr when it gets no answer (`quit` apart, which the end of the connection answers; `scripts/control-senders-check.py`);
+`devpush` (not its package), the last word (the extras) of `system deliver|result|bind|broadcast`, a `key` that types, `clipboard set` and `auth`: the list the
+instance's own log line uses (`CommandLog`), plus the last two. A `key` that types (`CommandLog.typingKey`: letters, digits, symbols, Space, the number pad,
+Shift and Alt; the flight recorder's rule for a password field too) is `key (1 characters)`, its modifiers left out, since a password also comes a key at a
+time: UiAutomation's `injectInputEvent` (Maestro's `inputText`) and `adb shell input keyevent` (issue 1129). A line a key tells the length, as `type` does.
+Enter, Delete, Tab, Back, arrows and anything with `ctrl` or `meta` are shown as sent. The reply to a character no key is named by
+(`key !`) does not repeat it, since the clients print replies. `scripts/control-echo-check.py` (CI quick check, a fake control socket)
+keeps both clients to it, `scripts/check-control-auth.sh` the instance's line, `adb-check.py --log` a running instance's log;
+both clients end with 1 and name the command on stderr when it gets no answer (`quit` apart, which the end of the connection answers; `scripts/control-senders-check.py`);
 `Host.sendChar` falls back to `InputConnection.commitText` (with UTF-16 surrogate pair
 buffering and `ACTION_MULTIPLE` fallback) for non-ASCII characters.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request
@@ -386,7 +412,7 @@ sandbox profile lets that one file be read wherever it is, but a warm launch's s
 under ~/.config, ~/Documents or ~/Desktop needs a cold launch). The file's mode is the owner's to keep private, and
 there is no limit on wrong tokens: use a long random one. Any first line shaped `METHOD TARGET HTTP/N` counts as HTTP. Without the option `auth X`
 is answered `ok`, so a client may always send it. `scripts/drive.py` reads `APKSIM_CONTROL_TOKEN_FILE`; `ctl.py`,
-`mcp.py` and serve do not send a token yet (they start instances without one). `scripts/check-control-auth.sh` (CI,
+`mcp.py` and serve do not send a token yet (they start instances without one). The JVM client (`client/`, docs/jvm-client.md) always makes one, and reads two launcher lines, `[apksim] control port N` (`--control auto`) and `[apksim] exit N: REASON`: keep their form (`client-check.sh` fails otherwise). `scripts/check-control-auth.sh` (CI,
 `ControlCheck`). The adb port has no such option.
 
 ## Shared control and agent feedback
@@ -490,7 +516,7 @@ of a view), `InspectCompose` (layout nodes by reflection, the accessibility stan
   recomposed, test runs (`--instrument` has no control loop), serve and beam tabs (`--ui-inspect` is refused there).
   A capture is not split across frames: on an app whose every frame leaves less slack than a snapshot takes, a
   refresh delays the next frame (open-work.md). The first snapshot of a run is cold code (15 to 45 ms once).
-- `scripts/ui-inspect-check.py PORT` (`ci-smoke.sh`, app leg; `--minified` against the test app's R8 build type,
+- `scripts/ui-inspect-check.py PORT` (`ci-smoke.sh`, app leg; in the minified leg `--minified` against the test app's R8 build type,
   `:app:assembleMinified`): tree shape, provenance through include and merge, stable ids, `since`, hit test, details,
   the `nodes tree ids` join, names after `recreate`, counts after taps, attributes. `apksim mcp` has an `inspect`
   tool that turns the tree into an outline (`scripts/mcp-check.py`).

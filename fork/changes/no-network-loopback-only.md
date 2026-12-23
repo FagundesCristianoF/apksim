@@ -26,7 +26,7 @@
     - `runtime/src/main/java/dev/apksim/net/NetResolver.java`: `LOOPBACK_ONLY`, `lookup`, `ownAddress`
     - `scripts/build-native.sh`: the comment on `libloopback`
     - `scripts/run-quick-checks.py`: the check's line
-    - `.github/workflows/ci.yml`: the "No network" step of the Mac job
+    - `.github/workflows/startup-gate.yml`: the "No network" step of the Mac job
     - `.github/workflows/release.yml`: the same step
     - `docs/internals/network.md`: "What `--no-network` holds"
     - `docs/internals/instrumentation-tests.md`: `--no-network`

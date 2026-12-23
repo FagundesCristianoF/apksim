@@ -77,6 +77,8 @@ refresh rate (no more than `--max-fps`) are the device's too.
     `InputDevice` and read its `AXIS_SCROLL` range. Use `rotary 1 4 30` for four turns at least 30 ms apart
     (default interval 20 ms).
 - **Ambient mode:** `ambient on|off` (`ambient on burnin lowbit` for a display that asks for burn-in protection or low-bit drawing) enters it through a stand-in `com.google.android.wearable` library and Wear Compose's `rememberAmbientModeManager()`.
+- **Health Services:** `MeasureClient` works, and measures the heart rate that `sensor heart-rate 72` sets
+    (`off`: no reading). `ExerciseClient` and `PassiveMonitoringClient` are not there yet.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
     for existing screenshot baselines. The Mac window stays square.
@@ -431,7 +433,9 @@ and backs the app's current data up first. Look at the plan with `--dry-run` bef
 
 **`--mock-maker`** values: `auto` swaps the ART makers a test APK names (mockito-android, dexmaker) for Mockito's
 subclass maker. `keep` leaves the APK's. `subclass` and `inline` force `mock-maker-subclass` and
-`mock-maker-inline`; `inline` needs Byte Buddy's agent and mocks JDK types only, not the APK's translated classes.
+`mock-maker-inline`; `inline` mocks the APK's final classes too, through Byte Buddy's agent, which apksim loads in the
+test process at the first such mock (a Byte Buddy older than the JVM also needs
+`--jvm -Dnet.bytebuddy.experimental=true`). `auto` maps dexmaker's inline maker to the subclass maker as well.
 Any other value is used as given.
 
 ### Screenshot test options

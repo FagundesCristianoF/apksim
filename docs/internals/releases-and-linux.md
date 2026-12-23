@@ -111,8 +111,8 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   `image` per architecture, pushed as `ghcr.io/aglose/apksim-candidate:ARCH` (a tag each push moves) with the digest
   in the `candidate-ARCH` artifact, and `package` (the tarball, checked as an installed copy as before; the `dist`
   artifact). Artifacts are kept 7 days. No legs on `main`: ci.yml checks every change, and the legs run on what is
-  released. `image` and `package` build the runtime while `apks` builds the test app and then wait for its artifact
-  (`scripts/ci-wait-artifact.sh`; `needs: apks` would start them ~1.5 min later), and the Mac job no longer builds a
+  released. `image` and `package` start after `apks` (beside it, they waited for its artifact on their runners, up to half
+  an hour while it was queued: scripts-docs-ci.md "How long a pull request waits"), and the Mac job no longer builds a
   test app of its own (4.7 of its 8.6 min): the tarball's `testapp.sha256` and the release's test app are `apks`'s,
   the one the images train on. A newer push to `main` cancels the older run. A push that changes only `docs/`,
   `website/`, `.claude/`, README.md, AGENTS.md or CLAUDE.md builds none (`paths-ignore`; path filters never apply to
@@ -137,7 +137,9 @@ started at the merge, let alone its legs, can be much faster; a build started *b
   same digests. Measured locally on 0.82.0's files: the tarball re-pack 11 s, byte-identical runs, and the re-packed
   0.82.1 trained and reached its first frame as an installed copy; the image steps against a fake registry seeded with
   0.82.0's manifests. `scripts/promote-release-check.py` (CI quick check) does the same on made-up data.
-- **Alongside notarization**, `check` runs the legs on the released images (pulled by digest) with the candidate's test app.
+- **Alongside notarization**, `check` runs the legs on the released images (pulled by digest) with the candidate's test app:
+  on each architecture the smoke test in six and the androidTest suite in four (a pull request runs one of the
+  x86_64 ones; scripts-docs-ci.md "How long a pull request waits").
   They no longer hold the draft back; in ~60 releases a tag's legs had never failed what a pull request's passed.
   Publishing does not wait for them either: the release skill publishes unless one has already failed, and reports
   their state.
@@ -263,7 +265,7 @@ runtime service account respectively, use:
 gcloud run deploy apksim-demo --project="$PROJECT" --region=us-central1 --image="$IMAGE" \
   --service-account="$ACCOUNT" --update-labels=cost-guard=pause --execution-environment=gen2 --no-invoker-iam-check \
   --port=8080 --startup-probe=httpGet.path=/ready,httpGet.port=8080,periodSeconds=3,timeoutSeconds=2,failureThreshold=10 \
-  --concurrency=1 --cpu=1 --memory=512Mi --min=0 --max=3 --timeout=320 --cpu-throttling --no-cpu-boost
+  --concurrency=1 --cpu=1 --memory=1Gi --min=0 --max=3 --timeout=320 --cpu-throttling --no-cpu-boost
 ```
 
 With Python 3.11+ and websockets 15, `python3 docker/playground/check.py wss://SERVICE` checks first frame,
@@ -278,3 +280,17 @@ cgroup in MiB every session. `working` is current usage less inactive file cache
 rotation over JPEG peaked at 351 MiB and VP9 rotation at 416 MiB. Restarting immediately and running the
 shader until idle expiry peaked at 480 MiB working (349 MiB anonymous). Total including file cache reached
 511 MiB. First frames took 4–8 s over the network. Test with the release sample again when changing the image.
+Over 1,538 public sessions the median peak was 511 MiB total and 340 MiB anonymous (the highest anonymous peak: 473
+MiB): no container was killed, but there was no room left, so the service has 1 GiB.
+
+**Failed starts.** In the first 154 starts the gateway was ready in 2.9 s (median), 5.0 s (95th percentile) and 17.3
+s at most. One container never listened and logged nothing, so its cause is unknown: Cloud Run held the visitor's
+request for 29 s and answered 503. The gateway now logs `boot` as soon as Python runs, `ready` with the seconds it
+took, and `start_failed` with serve's last lines when serve has not come up after 23 s, then exits. A failed start
+with no `boot` line never got as far as running `gateway.py`. `demo` has `first`, the seconds from the session's
+start to its first frame. The page's side is one retry (scripts-docs-ci.md "Live sample"), because a new request can
+get another container (it did within 0.4 s in the case above). With all three instances in use a visitor's socket
+can still open and close with nothing sent (18 of about 2,000 requests, all on the two busiest days); the retry
+helps only if a session ends meanwhile.
+To deploy without risk to visitors, add `--no-traffic --tag=candidate`, run `check.py` on the tag's URL, then
+`gcloud run services update-traffic apksim-demo --project="$PROJECT" --region=us-central1 --to-latest`.

@@ -53,7 +53,6 @@ final class DeviceControls {
   // Created on first use, or a second after launch: making the system services they need costs startup time.
   private Notifications notifications;
   private LocationSim location;
-  private BackgroundWork background;
   private final long createdNanos = System.nanoTime();
   private String recording;
   private ClipboardManager clipboard;
@@ -187,8 +186,7 @@ final class DeviceControls {
   }
 
   private BackgroundWork background() {
-    if (background == null) background = new BackgroundWork(app);
-    return background;
+    return BackgroundWork.of(app);
   }
 
   /** Back closes the software keyboard first, as on a device; true if it did. */
@@ -553,10 +551,7 @@ final class DeviceControls {
     slowTickNanos = now;
     if (location != null) location.tick();
     if (notifications != null || LazySystemServices.isLoaded("notification")) notifications().tick();
-    if (background != null || LazySystemServices.isLoaded("jobscheduler")
-        || org.robolectric.Shadows.shadowOf(app).peekNextStartedService() != null) {
-      background().tick();
-    }
+    if (BackgroundWork.used(app) || LazySystemServices.isLoaded("jobscheduler")) background().tick();
     if (SimWindow.isHeadless()) return;
     if (clipboard == null) {
       clipboard = (ClipboardManager) app.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
@@ -573,15 +568,20 @@ final class DeviceControls {
     clipboard.setPrimaryClip(ClipData.newPlainText("Mac", text));
   }
 
-  /** The bars the device has (24 dp each), less those the app hid; dark icons and handle for light bars. */
+  /** The bars the device has, less those the app hid; dark icons and handle for light bars. */
   private void updateSystemBars() {
     int[] bars = SystemBars.drawn(hiddenBy != null);
     boolean none = bars[0] == 0 && bars[1] == 0;
     boolean[] dark = none ? new boolean[2] : darkBars();
     boolean buttons = !none && SystemBars.navButtons(Device.current());
-    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons);
+    Skinning.Layout layout = bars[0] > 0 ? SkinShape.layout() : null;
+    int[] bounds = layout == null ? null : layout.cutout();
+    boolean inBar = bounds != null && bounds[1] < bars[0];
+    int left = inBar ? bounds[0] : 0;
+    int right = inBar ? bounds[2] : 0;
+    SimWindow.setSystemBars(bars[0], bars[1], dark[0], dark[1], buttons, left, right);
     if (FrameStream.drawsBars()) {
-      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density());
+      StreamBars.update(bars[0], bars[1], dark[0], dark[1], buttons, w, h, Device.current().density(), left, right);
     }
   }
 
@@ -1202,8 +1202,7 @@ final class DeviceControls {
   }
 
   /**
-   * The app's own launcher icon, from its resources: Robolectric's PackageManager answers getApplicationIcon with the
-   * framework's default icon for every app, so the shell's home screen showed the same robot for all of them.
+   * The app's own launcher icon, from its resources, in its theme (which PackageManager.getApplicationIcon does not use).
    */
   private Drawable launcherIcon() {
     android.content.pm.ApplicationInfo info = app.getApplicationInfo();
@@ -1601,18 +1600,21 @@ final class DeviceControls {
     if (top != null && hiddenBy == null) top.pause().stop();
     for (ActivityController<? extends Activity> c : old) Host.destroyActivity(c);
     stack.clear();
-    for (int i = 0; i < old.size(); i++) {
-      ActivityController<? extends Activity> was = old.get(i);
-      android.os.Bundle b = states.get(i);
-      ActivityController<? extends Activity> c = ActivityController.launch(was.componentClassName(), was.get().getIntent());
-      c.create(b).start().restoreInstanceState(b).postCreate(b);
-      if (i == old.size() - 1 && hiddenBy == null) {
-        c.resume().visible();
-      } else {
-        c.stop();
+    // The system keeps the task through its process's death: the new activities are in it, with its id (AppTasks).
+    AppTasks.rebuild(() -> {
+      for (int i = 0; i < old.size(); i++) {
+        ActivityController<? extends Activity> was = old.get(i);
+        android.os.Bundle b = states.get(i);
+        ActivityController<? extends Activity> c = ActivityController.launch(was.componentClassName(), was.get().getIntent());
+        c.create(b).start().restoreInstanceState(b).postCreate(b);
+        if (i == old.size() - 1 && hiddenBy == null) {
+          c.resume().visible();
+        } else {
+          c.stop();
+        }
+        stack.push(c);
       }
-      stack.push(c);
-    }
+    });
     Host.arrange(new java.util.ArrayList<>(stack), hiddenBy != null);  // those a see-through top shows, too
     return "ok, " + old.size() + " activit" + (old.size() == 1 ? "y" : "ies") + " rebuilt from saved state";
   }

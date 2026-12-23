@@ -31,5 +31,6 @@
     testapks/composeapp/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk \
     -e class dev.apksim.composeapp.NativeLoaderTest
   ```
-- On upstream sync: when upstream calls these methods as ART does, keep upstream's if the proof still passes, and drop the
+- On upstream sync: upstream's 1184 made `FindClass` not initialize a class (`native/jniclasses.h`); registering is still the
+  fork's. When upstream calls these methods as ART does, keep upstream's if the proof still passes, and drop the
   mark in the translator with `critical.h`.

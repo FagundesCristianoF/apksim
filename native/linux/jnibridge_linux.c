@@ -11,6 +11,7 @@
 
 #include "../critical.h"
 #include "../elfloader.h"
+#include "../jniclasses.h"
 #include "../jninames.h"
 
 static JavaVM *vm;
@@ -24,7 +25,6 @@ JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeSetFallthrough(JNIEnv *en
 // Native code asks the app's class loader for classes by JNI name: libwebrtc for "[I" before any call to a Java
 // VideoEncoder. ART's loadClass takes slashes and array descriptors, the JDK's throws, so as on the Mac the calls of
 // ClassLoader.loadClass go through JniNames, for the app's loader and those it wrote (../jninames.h).
-static jclass elf_loader;
 static jobject(JNICALL *call_object_method_v)(JNIEnv *, jobject, jmethodID, va_list);
 static jobject(JNICALL *call_object_method_a)(JNIEnv *, jobject, jmethodID, const jvalue *);
 static jobject(JNICALL *call_nonvirtual_object_method_v)(JNIEnv *, jobject, jclass, jmethodID, va_list);
@@ -80,25 +80,8 @@ static jobject JNICALL s_call_nonvirtual_object_method(JNIEnv *env, jobject o, j
   return r;
 }
 
-// During JNI_OnLoad use the library's loader, including for the app. HotSpot FindClass
-// initializes the target, which can deadlock against a second class initializer loading
-// this library. ElfLoader.findFromNative resolves without initialization as ART does.
-static __thread jobject onload_loader;
-static jmethodID find_from_elf;
-static jclass (JNICALL *find_class)(JNIEnv *, const char *);
 static jniNativeInterface *jni_orig;  // the JVM's table, before install_table
-
-// Through the JVM's own table: *env may be one the app put on this thread, and ART's FindClass calls none of its functions.
-static jclass JNICALL s_find_class(JNIEnv *env, const char *name) {
-  if (onload_loader && name) {
-    jstring n = jni_orig->NewStringUTF(env, name);
-    jclass found = n ? jni_orig->CallStaticObjectMethod(env, elf_loader, find_from_elf, onload_loader, n) : NULL;
-    jni_orig->DeleteLocalRef(env, n);
-    if (found) return found;
-    jni_orig->ExceptionClear(env);
-  }
-  return find_class(env, name);
-}
+static jclass elf_loader;
 
 // ---------------------------------------------------------------- @CriticalNative (../critical.h)
 // The JVM's call has JNIEnv* and the class before the arguments and the ELF function takes the arguments alone, so each
@@ -230,24 +213,22 @@ static void install_table(JNIEnv *env, jclass cls) {
     return;
   }
   elf_loader = (*env)->NewGlobalRef(env, cls);
-  find_from_elf = (*env)->GetStaticMethodID(env, cls, "findFromNative", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;");
   link_class = (*env)->GetStaticMethodID(env, cls, "link", "(Ljava/lang/Class;)V");
-  if (jni_names_init(env) && find_from_elf && (*jvmti)->GetJNIFunctionTable(jvmti, &jni_orig) == JVMTI_ERROR_NONE &&
+  if (jni_names_init(env) && (*jvmti)->GetJNIFunctionTable(jvmti, &jni_orig) == JVMTI_ERROR_NONE &&
       (*jvmti)->GetJNIFunctionTable(jvmti, &table) == JVMTI_ERROR_NONE) {
+    jni_classes_install(env, cls, jni_orig, table);
     call_object_method_a = table->CallObjectMethodA;
     table->CallObjectMethodA = s_call_object_method_a;
     call_object_method_v = table->CallObjectMethodV;
     table->CallObjectMethod = s_call_object_method;
-    register_natives = table->RegisterNatives;
-    table->RegisterNatives = s_register_natives;
-    find_class = table->FindClass;
-    table->FindClass = s_find_class;
     table->CallObjectMethodV = s_call_object_method_v;
     call_nonvirtual_object_method_a = table->CallNonvirtualObjectMethodA;
     table->CallNonvirtualObjectMethodA = s_call_nonvirtual_object_method_a;
     call_nonvirtual_object_method_v = table->CallNonvirtualObjectMethodV;
     table->CallNonvirtualObjectMethodV = s_call_nonvirtual_object_method_v;
     table->CallNonvirtualObjectMethod = s_call_nonvirtual_object_method;
+    register_natives = table->RegisterNatives;
+    table->RegisterNatives = s_register_natives;
     (*jvmti)->SetJNIFunctionTable(jvmti, table);
     (*jvmti)->Deallocate(jvmti, (unsigned char *)table);
   }

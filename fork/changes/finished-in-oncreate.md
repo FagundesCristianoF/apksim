@@ -24,5 +24,6 @@
   python3 scripts/instrument.py APP.apk TEST.apk -e startActivities true -e class dev.apksim.composeapp.StartActivityTest -- --start-activities
   ```
   and the sign-in steps of `scripts/ci-smoke.sh`
-- On upstream sync: when upstream's `ActivityController` looks at `isFinishing()` itself, take its version and keep the tests.
+- On upstream sync: upstream's 1160 ends an activity once and counts the lifecycle's transitions in the same methods, and does not
+  look at a finish() in onCreate, so both are there. When upstream's `ActivityController` looks at `isFinishing()` itself, take its version and keep the tests.
 - Depends on: none.
