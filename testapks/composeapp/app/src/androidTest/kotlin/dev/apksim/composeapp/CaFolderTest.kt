@@ -31,7 +31,7 @@ class CaFolderTest {
   // Not in the Linux image, whose folder can be changed.
   @Test fun neitherFolderCanBeChanged() {
     val apksim = System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") }
-    assumeTrue(!apksim || System.getProperty("os.name").orEmpty().startsWith("Mac"))
+    assumeTrue(!apksim || System.getProperties().getProperty("os.name").orEmpty().startsWith("Mac"))
     for (path in listOf("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts")) {
       val root = File(path).listFiles()!!.minBy { it.name }
       val text = root.readBytes()
