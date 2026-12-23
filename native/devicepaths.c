@@ -1998,7 +1998,7 @@ static int ca_ready(void) {
     if (!attached) env = NULL;
   }
   if (!done && env && !(*env)->ExceptionCheck(env)) {
-    jstring folder = (*env)->CallStaticObjectMethod(env, ca_class, ca_method);
+    jstring folder = (*env)->CallStaticObjectMethodA(env, ca_class, ca_method, NULL);
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     const char *f = folder ? (*env)->GetStringUTFChars(env, folder, NULL) : NULL;
     if (f && !set_folder(f, ca, &ca_len, ca_real, &ca_real_len)) ca_len = 0;

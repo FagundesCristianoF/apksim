@@ -59,7 +59,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
 - An app may put a JNI function table of its own on a thread (`*env = &mine`; the JNI monitor of a large messaging app
   does). Its variadic functions take their arguments as Android passes them, in registers, and macOS passes them on the
   stack, so apksim's C code must not call one: `s_find_class` and `atrace.c` call through the JVM's table, which they
-  keep (`jni_orig`, `jni`). ART's `FindClass` and libandroid's ATrace call none of the app's functions either, so this
+  keep (`jni_classes.jvm`, `jni`), and `expatparser.c` and `devicepaths.c` call the A functions (`CallVoidMethodA`), whose
+  arguments are an array. ART's `FindClass` and libandroid's ATrace call none of the app's functions either, so this
   holds on Linux too, where the conventions agree. Before, `FindClass` in a later library's `JNI_OnLoad` crashed in
   libjvm with arguments read from the wrong place. Calls that are not variadic have the same layout on both sides and
   may go through `*env`. `hookedjnifixture.c` / `NativeLoaderTest.aLibraryMayReplaceTheThreadsJniTable` (with an

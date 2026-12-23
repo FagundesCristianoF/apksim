@@ -177,7 +177,7 @@ static jstring intern(JNIEnv *env, Context *context, const char *utf8, size_t n)
 
   jstring fresh = new_string_of(env, utf8, n);
   if (!fresh) return NULL;
-  jstring interned = (*env)->CallObjectMethod(env, fresh, s_intern);
+  jstring interned = (*env)->CallObjectMethodA(env, fresh, s_intern, NULL);
   (*env)->DeleteLocalRef(env, fresh);
   if ((*env)->ExceptionCheck(env)) return NULL;
   Name *name = malloc(sizeof *name + n);
@@ -285,7 +285,8 @@ static void XMLCALL start_element(void *data, const char *name, const char **att
   jstring local = uri && context->namespaces ? intern(env, context, n.local, n.local_length) : s_empty;
   jstring q = uri && local ? q_name(env, context, &n) : NULL;
   if (!q || !push(env, context, q) || !push(env, context, uri) || !push(env, context, local)) return;
-  (*env)->CallVoidMethod(env, context->object, s_start_element, uri, local, q, (jlong)(uintptr_t)attributes, count);
+  (*env)->CallVoidMethodA(env, context->object, s_start_element,
+                          (jvalue[]){{.l = uri}, {.l = local}, {.l = q}, {.j = (jlong)(uintptr_t)attributes}, {.i = count}});
 }
 
 static void XMLCALL end_element(void *data, const char *name) {
@@ -293,7 +294,7 @@ static void XMLCALL end_element(void *data, const char *name) {
   JNIEnv *env = env_of(context);
   if (!env) return;
   jstring local = pop(context), uri = pop(context), q = pop(context);
-  (*env)->CallVoidMethod(env, context->object, s_end_element, uri, local, q);
+  (*env)->CallVoidMethodA(env, context->object, s_end_element, (jvalue[]){{.l = uri}, {.l = local}, {.l = q}});
 }
 
 static void call_with_chars(Context *context, jmethodID method, const char *utf8, size_t n) {
@@ -320,7 +321,7 @@ static void call_with_chars(Context *context, jmethodID method, const char *utf8
   }
   jsize length = (jsize)to_utf16(utf8, n, context->chars);
   (*env)->SetCharArrayRegion(env, context->buffer, 0, length, context->chars);
-  (*env)->CallVoidMethod(env, context->object, method, context->buffer, length);
+  (*env)->CallVoidMethodA(env, context->object, method, (jvalue[]){{.l = context->buffer}, {.i = length}});
 }
 
 static void XMLCALL text(void *data, const char *characters, int length) {
@@ -338,25 +339,25 @@ static void XMLCALL start_namespace(void *data, const char *prefix, const char *
   jstring p = prefix ? intern_all(env, context, prefix) : s_empty;
   jstring u = !p ? NULL : uri ? intern_all(env, context, uri) : s_empty;
   if (!u || !push(env, context, p)) return;
-  (*env)->CallVoidMethod(env, context->object, s_start_namespace, p, u);
+  (*env)->CallVoidMethodA(env, context->object, s_start_namespace, (jvalue[]){{.l = p}, {.l = u}});
 }
 
 static void XMLCALL end_namespace(void *data, const char *prefix) {
   Context *context = data;
   JNIEnv *env = env_of(context);
-  if (env) (*env)->CallVoidMethod(env, context->object, s_end_namespace, pop(context));
+  if (env) (*env)->CallVoidMethodA(env, context->object, s_end_namespace, (jvalue[]){{.l = pop(context)}});
 }
 
 static void XMLCALL start_cdata(void *data) {
   Context *context = data;
   JNIEnv *env = env_of(context);
-  if (env) (*env)->CallVoidMethod(env, context->object, s_start_cdata);
+  if (env) (*env)->CallVoidMethodA(env, context->object, s_start_cdata, NULL);
 }
 
 static void XMLCALL end_cdata(void *data) {
   Context *context = data;
   JNIEnv *env = env_of(context);
-  if (env) (*env)->CallVoidMethod(env, context->object, s_end_cdata);
+  if (env) (*env)->CallVoidMethodA(env, context->object, s_end_cdata, NULL);
 }
 
 static void XMLCALL start_dtd(void *data, const char *name, const char *system_id, const char *public_id, int subset) {
@@ -369,13 +370,13 @@ static void XMLCALL start_dtd(void *data, const char *name, const char *system_i
   if ((*env)->ExceptionCheck(env)) return;
   jstring s = intern_all(env, context, system_id);
   if ((*env)->ExceptionCheck(env)) return;
-  (*env)->CallVoidMethod(env, context->object, s_start_dtd, n, p, s);
+  (*env)->CallVoidMethodA(env, context->object, s_start_dtd, (jvalue[]){{.l = n}, {.l = p}, {.l = s}});
 }
 
 static void XMLCALL end_dtd(void *data) {
   Context *context = data;
   JNIEnv *env = env_of(context);
-  if (env) (*env)->CallVoidMethod(env, context->object, s_end_dtd);
+  if (env) (*env)->CallVoidMethodA(env, context->object, s_end_dtd, NULL);
 }
 
 static void XMLCALL instruction(void *data, const char *target, const char *what) {
@@ -384,7 +385,7 @@ static void XMLCALL instruction(void *data, const char *target, const char *what
   if (!env) return;
   jstring t = intern_all(env, context, target);
   jstring w = t ? new_string(env, what) : NULL;
-  if (w) (*env)->CallVoidMethod(env, context->object, s_instruction, t, w);
+  if (w) (*env)->CallVoidMethodA(env, context->object, s_instruction, (jvalue[]){{.l = t}, {.l = w}});
   if (w) (*env)->DeleteLocalRef(env, w);
 }
 

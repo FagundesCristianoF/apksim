@@ -24,8 +24,8 @@ def host_same():
     return sorted(so.answered(sys.platform == "darwin", arch) - so.shim_symbols(sys.platform == "darwin", arch))
 
 
-# The JVM's own table, kept before an app could replace a thread's: jnibridge*.c's and atrace.c's.
-JVMS_TABLE = {"jni_orig", "jni"}
+# The JVM's own table, kept before an app could replace a thread's: jnibridge*.c's, atrace.c's and jniclasses.h's.
+JVMS_TABLE = {"jni_orig", "jni", "jni_classes.jvm"}
 VARIADIC_JNI = re.compile(r"([\w.\]]+)\s*\)?\s*->\s*((?:Call\w*Method|NewObject)V?)\s*\(")
 # Literals too, so that the /* of a "*/*" starts no comment.
 COMMENT_OR_LITERAL = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'""", re.S)
@@ -42,7 +42,8 @@ def jni_table_checks(check):
              "(*t->env)->CallNonvirtualIntMethod (t->env, o, c, m);", "(*envs[0])\n  ->NewObjectV(e, c, m, a);",
              'x = @"*/*"; (*env)->CallVoidMethod(env, o, m); /* c */', """c = '"'; (*env)->CallVoidMethod(env, o, m); // " """]
     right = ["(*env)->CallVoidMethodA(env, o, m, a);", "jni_orig->CallVoidMethod(env, o, m);", "jni->NewObject(env, c, m);",
-             "(*env)->NewObjectA(env, c, m, a);", "(*env)->NewObjectArray(env, 1, c, 0);", "// (*env)->CallVoidMethod(env, o, m)"]
+             "jni_classes.jvm->CallStaticObjectMethod(env, c, m);", "(*env)->NewObjectA(env, c, m, a);",
+             "(*env)->NewObjectArray(env, 1, c, 0);", "// (*env)->CallVoidMethod(env, o, m)"]
     check("a variadic JNI call is seen", [s for s in wrong if not variadic_jni(s)], [])
     check("and nothing else is", [s for s in right if variadic_jni(s)], [])
     sources = sorted(p for p in (ROOT / "native").rglob("*") if p.suffix in (".c", ".h", ".m", ".mm", ".cc", ".cpp"))
