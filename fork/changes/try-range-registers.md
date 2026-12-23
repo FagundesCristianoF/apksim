@@ -24,7 +24,8 @@
   ```bash
   scripts/check-translator.sh testapks/translator-fixture/try-range.dex
   ```
-- On upstream sync: keep the holes in the ranges whichever way upstream writes the table; without them the proof does not
+- On upstream sync: upstream's line counters (`counted`) split the same ranges: `emitCovered` writes the table for both, and
+  `scripts/check-translator.sh` runs the fixture with them too. Keep the holes in the ranges whichever way upstream writes the table; without them the proof does not
   fail, it stops the JVM (exit 134). Drop this change when upstream's translator passes the proof without it (the fixture
   stays).
 - Depends on: none.

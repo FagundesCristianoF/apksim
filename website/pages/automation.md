@@ -56,7 +56,7 @@ title: "Script and automate Android apps: control commands"
 
 | Category | Commands |
 |---|---|
-| **Input** | `tap X Y`, `tap-text TEXT`, `swipe X1 Y1 X2 Y2 [ms]` (flings), `drag X1 Y1 X2 Y2 [ms]` (no fling), `pinch CX CY FROM TO [ms]`, `wheel X Y AMOUNT`, `type TEXT`, `key NAME [count] [ctrl\|shift\|alt\|meta]`, `back`, `paste`, `autofill fill Label=value&...&submit=Button` (signs in by the fields' labels; URL-encoded, values never logged), `autofill` (where it is) |
+| **Input** | `tap X Y`, `tap-text TEXT`, `swipe X1 Y1 X2 Y2 [ms]` (flings), `drag X1 Y1 X2 Y2 [ms]` (no fling), `pinch CX CY FROM TO [ms]`, `wheel X Y AMOUNT`, `type TEXT`, `key NAME [count] [ctrl\|shift\|alt\|meta\|numlock\|capslock]`, `back`, `paste`, `autofill fill Label=value&...&submit=Button` (signs in by the fields' labels; URL-encoded, values never logged), `autofill` (where it is) |
 | **Watch** | `ambient on [burnin] [lowbit]`, `ambient off` (resumed activities using the wearable shared library or Wear Compose's `rememberAmbientModeManager()` receive transitions and minute updates while ambient) |
 | **Device &amp; window** | `device [NAME\|BRAND/CODENAME\|WxH[@d]]`, `fold [open\|half\|closed\|toggle\|angle DEG]`, `skin [NAME\|off]`, `size WxH`, `window WxH`, `window click X Y`, `window front\|show\|background\|minimize\|hide`, `window float on\|off\|toggle`, `rotate left\|right\|portrait\|landscape`, `zoom actual\|fit\|in\|out`, `home` / `resume`, `lock` / `unlock` |
 | **Settings** | `appearance dark\|light\|toggle`, `locale TAG`, `fontscale N\|+\|-`, `timezone [ZONE]`, `animscale 10\|1\|0\|toggle`, `keyboard soft on\|off`, `bars [status on\|off] [nav gesture\|off]`, `config` |
@@ -71,6 +71,6 @@ title: "Script and automate Android apps: control commands"
 | **Deterministic tests** | `settle [MAX_MS] [QUIET_MS] [HORIZON_MS]`, `restart [URL]`, `clock [ISO\|epoch-ms\|real]`, `diff GOLDEN ACTUAL [MAP] [DELTA]` |
 | **Performance &amp; misc** | `frames`, `fps`, `shaders`, `video [blank\|on]`, `maxfps [N]`, `stats`, `ping`, `quit` |
 
-With `keyboard soft on`, use `keyboard show` to bring up the keyboard. If a full-screen editor opens over the activity, the IME insets move to that window. `getWindowVisibleDisplayFrame` reflects the space above the keyboard. Press Back once to hide it and again to dismiss the editor.
+With `keyboard soft on`, use `keyboard show` to bring up the keyboard. If a full-screen editor opens over the activity, the IME insets move to that window. A confirmation alert without an editor leaves them with the editor underneath. `getWindowVisibleDisplayFrame` reflects the space above the keyboard. Press Back once to hide it and again to dismiss the editor.
 
 Looking for standard `adb` commands, Maestro flows or AI agent integration? See [adb device](adb-device.md) and [MCP server](mcp.md). [Agents, Bluetooth LE and scenes](agents-ble-scenes.md) is an overview of the scripted hardware an agent or a script can drive: BLE peripherals, Health Connect records, and several linked instances.

@@ -6,14 +6,15 @@
   A cleanup function pushed with `pthread_cleanup_push` never ran, so the lock it was to release stayed held.
 - Behavior to keep:
   - `ppoll` and the checked names of `poll`, `ppoll`, `pread64`, `pwrite64`, `readlinkat`, `recvfrom`, `sendto`, `getcwd`,
-    `umask`, `mempcpy`, `memrchr` and `stpncpy` do the call after bionic's size check, which aborts.
+    `umask`, `mempcpy`, `memrchr` and `stpncpy` do the call after bionic's size check, which aborts. All but `mempcpy` itself
+    and `__stpncpy_chk2` are upstream's now (its 1188): the fork's copies went in the sync to d3789fdf.
   - `pread`, `pwrite` and `getcwd`, by each of their names, leave a failure's errno where a caller already has its address.
   - `funopen64` and `pthread_gettid_np` answer on a Mac.
   - The `pshared` attributes of mutexes, conditions and read-write locks keep the value set, and refuse any but bionic's two.
   - `pthread_cleanup_pop` runs its function when asked to, and `pthread_exit` those that are left, the last first.
 - Touches:
   - Upstream files changed:
-    - `native/bionic_common.c`: the checked names, and the cleanup functions
+    - `native/bionic_common.c`: `mempcpy`, `__stpncpy_chk2`, and the cleanup functions
     - `native/devicepaths.c`: a thread's number, for `pthread_gettid_np`
     - `native/bionic.c`: the attributes, and the names only a Mac lacks
     - `native/bionic_libc.c`: `pread`, `pwrite` and `getcwd`

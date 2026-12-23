@@ -169,6 +169,22 @@ final class MethodTranslator implements Opcodes {
     chunkUnits = units;
   }
 
+  /**
+   * Byte Buddy advice (a method annotated {@code @Advice.OnMethodEnter} or {@code @Advice.OnMethodExit}): Byte Buddy
+   * inlines its code into the advised method and maps its parameter slots onto that method's, so a parameter it writes
+   * ({@code returned = callable.call()} in MockK's and Mockito's exit advice) must be stored in the parameter's own slot,
+   * not in a copy made at entry as other methods' written parameters are (the stubbed answer was lost: a mock returned
+   * null). {@code writable} says for each parameter whether Byte Buddy lets the advice write it: those live in their
+   * argument slots unless a def of another kind or width covers the register. The others keep the copy: source code
+   * cannot write them, so a def there is the compiler reusing a dead parameter's register, and Byte Buddy refuses a
+   * store to its slot ("Cannot write to constant value").
+   */
+  void parametersInPlace(boolean[] writable) {
+    writableParams = writable;
+  }
+
+  private boolean[] writableParams; // null: not an advice method
+
   /** Where an interface this method's super calls need as a direct superinterface of the class is reported. */
   void superInterfaces(java.util.function.Consumer<String> sink) {
     superInterfaceSink = sink;
@@ -1734,7 +1750,7 @@ final class MethodTranslator implements Opcodes {
 
   private void emit() {
     boolean doPeep = directPeephole && locals.isEmpty() && cov == null;
-    if (doPeep) computeParamAliases();
+    if (doPeep || writableParams != null) computeParamAliases();
     boolean[] elideStore = doPeep ? computeElideStore() : null;
     MethodVisitor origMv = mv;
     if (doPeep) {
@@ -1774,6 +1790,7 @@ final class MethodTranslator implements Opcodes {
     LocalRanges lr = locals.isEmpty() ? null : new LocalRanges(labels);
     tracking = lr;
     List<Covered> covered = tries.isEmpty() ? List.of() : new ArrayList<>();
+    Label[] counted = cov != null && !tries.isEmpty() ? new Label[count] : null; // Ends of counters no try may cover.
     for (Try t : tries) {
       int si = addrToInsn[t.start];
       int ei = t.end <= unitCount ? addrToInsn[t.end] : count;
@@ -1801,6 +1818,7 @@ final class MethodTranslator implements Opcodes {
           if (cov != null && lines[i] != covLast) {
             covLast = lines[i];
             covHit(covLines.computeIfAbsent(lines[i], ln -> cov.line(covMethod, ln)));
+            if (counted != null && misleadsHandler(i, s)) mv.visitLabel(counted[i] = new Label());
           }
         }
         if (reachable) {
@@ -1833,7 +1851,7 @@ final class MethodTranslator implements Opcodes {
       mv.visitLabel(end);
       mv.visitLocalVariable("this", "L" + owner + ";", null, start, end, 0); // Slot 0 is never reassigned.
     }
-    for (Covered c : covered) emitCovered(c, labels);
+    for (Covered c : covered) emitCovered(c, labels, counted);
     mv.visitMaxs(maxStack(), base + regs + 2);
     mv.visitEnd();
   }
@@ -1884,27 +1902,58 @@ final class MethodTranslator implements Opcodes {
     return true;
   }
 
-  /** The exception table entries of one try range and handler: one, or one for each part between holes that can throw. */
-  private void emitCovered(Covered c, Label[] labels) {
-    if (c.holes == null) {
+  /**
+   * The exception table entries of one try range and handler: one, or one for each part between holes, and between line
+   * counters that must stay out ({@code counted}, null without them), that can throw.
+   */
+  private void emitCovered(Covered c, Label[] labels, Label[] counted) {
+    if (c.holes == null && !countedIn(c, counted)) {
       mv.visitTryCatchBlock(labels[c.start], labels[c.end], c.stub, c.type);
       return;
     }
-    int from = c.start;
-    while (from < c.end) {
-      from = c.holes.nextClearBit(from);
-      if (from >= c.end) return;
-      int to = c.holes.nextSetBit(from);
-      if (to < 0 || to > c.end) to = c.end;
-      // A part that cannot throw needs no entry, and may be empty bytecode, which the JVM refuses as a range (an
-      // unreachable instruction has none).
-      for (int i = from; i < to; i++) {
-        if (!canThrow(op[i]) || blockState[blockOf[i]] == null) continue;
-        mv.visitTryCatchBlock(labels[from], labels[to], c.stub, c.type);
-        break;
+    // A part that cannot throw needs no entry, and may be empty bytecode, which the JVM refuses as a range (an
+    // unreachable instruction has none).
+    Label from = null; // where the part began, or null in a hole
+    boolean throwing = false;
+    for (int i = c.start; i <= c.end; i++) {
+      boolean out = i == c.end || c.holes != null && c.holes.get(i);
+      if (from != null && (out || counted != null && counted[i] != null)) {
+        if (throwing) mv.visitTryCatchBlock(from, labels[i], c.stub, c.type);
+        from = null;
       }
-      from = to;
+      if (out) continue;
+      if (from == null) {
+        from = counted != null && counted[i] != null ? counted[i] : labels[i];
+        throwing = false;
+      }
+      throwing |= canThrow(op[i]) && blockState[blockOf[i]] != null;
     }
+  }
+
+  private static boolean countedIn(Covered c, Label[] counted) {
+    if (counted == null) return false;
+    for (int i = c.start; i < c.end; i++) if (counted[i] != null) return true;
+    return false;
+  }
+
+  /**
+   * Whether a line's counter before instruction i must stay out of the try ranges. A counter never throws, but HotSpot
+   * takes its bytecodes for ones that can, and a GC that finds the method interpreted follows them to the handlers,
+   * with registers no DEX path brings there: where a handler reads an object and the register holds an int, the
+   * process ends ("Rewriting method not allowed at this stage"). Only such counters: one outside every try while a
+   * lock is held would keep the method from being compiled.
+   */
+  private boolean misleadsHandler(int i, int[] s) {
+    int[] hs = handlersOf(i);
+    if (hs == null) return false;
+    for (int h : hs) {
+      int[] in = blockState[h];
+      if (in == null) return true; // Nothing that throws leads there, so it has no code of its own.
+      for (int r = 0; r < regs; r++) {
+        if (in[r] >= 0 && resolved(in[r]) == K_OBJ && (s[r] < 0 || resolved(s[r]) != K_OBJ)) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -2221,11 +2270,22 @@ final class MethodTranslator implements Opcodes {
   private void computeParamAliases() {
     if (insWords == 0 || regs == 0) return;
     boolean[] written = new boolean[regs + 1];
+    // For an advice method's written parameters (writableParams): where wide and narrow defs start, and the kinds
+    // written at each register (K_* bits; UNKNOWN_KIND where the def's kind is not known).
+    boolean[] wideDef = new boolean[regs + 1];
+    boolean[] narrowDef = new boolean[regs + 1];
+    int[] defKinds = new int[regs + 1];
     for (int i = 0; i < count; i++) {
       int dr = defReg(i);
       if (dr >= 0) {
         written[dr] = true;
-        if (defWide(i)) written[dr + 1] = true;
+        if (defWide(i)) {
+          written[dr + 1] = true;
+          wideDef[dr] = true;
+        } else {
+          narrowDef[dr] = true;
+        }
+        if (writableParams != null) defKinds[dr] |= defNode != null && defNode[i] >= 0 ? resolved(defNode[i]) : UNKNOWN_KIND;
       }
     }
     int[] alias = new int[regs];
@@ -2241,12 +2301,15 @@ final class MethodTranslator implements Opcodes {
       in++;
       r++;
     }
+    int n = 0;
     for (String p : params) {
+      boolean writable = writableParams != null && writableParams[n++];
       int k = kindOf(p);
       boolean w = wideParam(p);
       int held = blockState[0] != null && blockState[0][r] >= 0 ? resolved(blockState[0][r]) : k;
       boolean needsConvert = held != k && held != K_OBJ && k != K_OBJ;
-      if (!needsConvert && !written[r] && (!w || !written[r + 1])) {
+      boolean unwritten = !written[r] && (!w || !written[r + 1]);
+      if (!needsConvert && (unwritten || writable && inPlace(r, w, k, wideDef, narrowDef, defKinds))) {
         alias[r] = in;
         any = true;
       }
@@ -2254,6 +2317,19 @@ final class MethodTranslator implements Opcodes {
       r += w ? 2 : 1;
     }
     if (any) paramAlias = alias;
+  }
+
+  private static final int UNKNOWN_KIND = 32;
+
+  /**
+   * Whether the register of a parameter the advice may write can live in the parameter's own slot: every def there is
+   * of the parameter's width and kind. D8 reuses a dead parameter's register for other values (an Object parameter's
+   * for a long, an int's for a String): those stay in a local of their own, or Byte Buddy would write them into the
+   * advised method's argument. A reuse for a value of the same kind cannot be told from a write, and is stored in place.
+   */
+  private static boolean inPlace(int r, boolean w, int kind, boolean[] wideDef, boolean[] narrowDef, int[] defKinds) {
+    if (r > 0 && wideDef[r - 1] || (defKinds[r] & ~kind) != 0) return false;
+    return w ? !narrowDef[r] && !narrowDef[r + 1] && !wideDef[r + 1] && defKinds[r + 1] == 0 : !wideDef[r];
   }
 
   private boolean[] computeElideStore() {

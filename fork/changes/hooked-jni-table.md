@@ -12,10 +12,12 @@
     calling convention.
 - Touches:
   - Upstream files changed:
-    - `native/jnibridge.c`, `native/linux/jnibridge_linux.c`: `s_find_class`; the Linux one keeps the JVM's table
+    - `native/jniclasses.h`: `s_find_class`, `s_new_object_array` and `jni_classes_install`, which is given the JVM's table; upstream's
+      file calls them through `*env`
+    - `native/jnibridge.c`, `native/linux/jnibridge_linux.c`: the call of `jni_classes_install`; the Linux one keeps the JVM's table
     - `native/atrace.c`: every call after `atrace_init`
     - `scripts/native-stubs-check.py`: no variadic call through a thread's table
-    - `.github/workflows/ci.yml`: `mac-native`, which runs that check, also for `native/linux/`
+    - `scripts/ci-changes.sh`: `mac-native`, which runs that check, also for `native/linux/`
     - `testapks/loader-fixture/build.sh`
     - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NativeLoaderTest.kt`
     - `docs/internals/native.md`, `docs/internals/instrumentation-tests.md`

@@ -8,13 +8,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   reflection on private names of `ShadowParcel`: `NATIVE_BYTE_BUFFER_REGISTRY`, `ByteBuffer.data`, `dataSize` and
   `writeItem`, and `FakeEncodedItem(int, Object)` with its `sizeBytes` and `value`. Re-check them at every Robolectric
   upgrade: only `scripts/crossapp-check.py` (ci-smoke's device leg) would catch a break. ShadowParcel stores a file
-  descriptor as its int, so a bare descriptor cannot cross. `RemoteFds` subclasses `ShadowParcelFileDescriptor`
+  descriptor as its int, so a bare descriptor cannot cross (the other app reads null). `RemoteFds` subclasses `ShadowParcelFileDescriptor`
   (running instances; SimRunner adds it) and reads its private `file`, `origFile`, `origMode`, `lazyFileId`,
   `fileIdPledgedOnClose`, `filesInTransitById` and `NEXT_FILE_ID`, and for `LocalSockets.ShadowSimParcelFileDescriptor`
   `closed`, `handler` and `onCloseListener`: the same rule applies to them (`DescriptorOwnershipTest` reads those).
 - ART's own methods of `java.io.FileDescriptor` (`getInt$`, `setInt$`, `release$`, `getOwnerId$`, `setOwnerId$`,
   `isSocket$`, `cloneForFork`), which the JDK's class lacks on the Mac and Linux alike. Robolectric's instrumentation
-  answers the first three at the call site; `ShadowIoUtils.setFdOwner` and `ShadowBlockGuardOs.close` replace callers of
+  answers the first three at the call site; `ShadowIoUtils.setFdOwner` and the shadow of `BlockGuardOs.close` replace callers of
   the others. `IoUtils.acquireRawFd` was the one caller left, so `ParcelFileDescriptor.detachFd` (and `wrap`, which calls
   it) threw NoSuchMethodError (issue 1053). `Descriptors.ShadowSimIoUtils` replaces it, and
   `scripts/stub-census.sh` (CI's quick checks) now fails for a framework method that calls such a method, runs here and
@@ -30,9 +30,23 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   FileDescriptor gave a copy of the content in a temporary file, so writes were lost. The copy of one that has a file
   has one too (`Descriptors.dupAsFile`, `RemoteFds.dup`), with its path and mode, so it still goes into a Parcel and
   to another app.
-  Not done: `Os.close` still does nothing (Robolectric's), so a number the app opened with `Os.open` closes when its
-  object is collected. Making it real needs `Parcel.writeFileDescriptor` to duplicate first: it writes the bare number,
-  and a sender that closes its own would take the reader's file with it.
+  `Os.close` closes (issue 1171; Robolectric's was an empty method on `BlockGuardOs`, which is what `Libcore.os` is, so a shadow
+  of `Linux.close` would never be asked). `Descriptors.close` has the JDK close the number, with a cleanup registered first when the
+  object only names it, so whichever way a FileDescriptor got its number it is closed once, and what closes it again (a stream's close, a
+  collection) finds -1. `IoBridge.closeAndSignalBlockedThreads` (`IoUtils.closeQuietly`, `ParcelFileDescriptor`'s own close) has a shadow that
+  goes the same way: the framework's takes the number out with `release$`, whose cleanup would close it a second time, by then another
+  file's. `FileDescriptor.in`, `out` and `err` stay open: the process goes on printing. `dup` gives an owner, as `open` does; `dup2`'s only names its number.
+  `dup2` onto a number in use is EBUSY unless the app was told of that number (`getFd`, `detachFd`, `adoptFd`, `fcntlInt`, an earlier `dup2`: `Descriptors.told`): the others are
+  mostly the JVM's jars and apksim's own files and sockets, and a device's `dup2` closes whatever is there. So a number only native code knows is refused too; onto 1 and 2 it does nothing (native.md).
+  Who keeps the file once its sender closes it has a descriptor of its own: `ShadowSimParcel` writes the number of a duplicate, closed with the
+  Parcel's data (recycle, a smaller data size; an `appendFrom` shares it), and gives each reader another; a `ParcelFileDescriptor` made from a descriptor puts a duplicate
+  in Robolectric's transit (its reader threw before), which is closed again when the Parcel goes to another app (`RemoteFds.NONE`; that app gets one it cannot read). `SharedMemory` closes its number with a cleaner of its own, so its constructor
+  takes the JDK's cleanup off the descriptor it is given.
+  A non-blocking descriptor with nothing to read or no room is EAGAIN (0, which is the end of a file); `sendfile` and `splice` stop there, with what had no room still in the input. `OsDescriptorsTest`; its last test has eight threads open, share and
+  close at once. Not done: sockets (`Os.socket`), `Os.poll` of a pipe, fdsan's tags, `Parcel.hasFileDescriptors`; `Os.close` of a `ParcelFileDescriptor`'s own descriptor between its
+  `writeToParcel` and its `close` takes the reader's file, as Robolectric hands over the file itself then; on a Mac `fcntl` has only the
+  commands to duplicate and to get and set flags. A number closed behind its owner's back (by native code, or through a second FileDescriptor of the
+  same number) is closed again when the owner is collected, where ART's FileDescriptor is no owner.
 - `org.robolectric.internal.bytecode.InvokeDynamicSupport` and `ShadowInvalidator` (apksim's copies, ahead of
   Robolectric's on the class path): every framework call site is bound straight to its shadow or original, without
   Robolectric's SwitchPoint guard, fallback and per-site stack-trace cleaning (a quarter of a cold launch in method
@@ -78,18 +92,39 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   - `SharedMemory.nSetProt` (`ShadowSimSharedMemory`; the font map's, `FastNativeLoader.saveFontMapAsync`): `setProtect` answered true and took
     nothing away. Now a later map that asks for more than is allowed is EPERM, a wider protection is refused (false), as ashmem's
     driver does, a map without PROT_WRITE is a read-only buffer (it was writable), and `isRegionReadOnly` follows. It is
-    kept by the descriptor's number, which a Parcel's copy shares. Not done: `fromFileDescriptor` of a duplicate (Robolectric knows
-    memory by that number: a NullPointerException), a memory sent to another app, PROT_EXEC and PROT_NONE of the map itself.
+    kept in the file's permission bits, which native code reads and writes too (native.md "Shared memory"), so a Parcel's copy, a
+    duplicate and native code's descriptor have it, as they have the size, which is the file's; the map is of the descriptor's file:
+    Robolectric went by the number, which is another file's after a close. Not done: a memory sent to another app, PROT_EXEC and PROT_NONE of the map itself.
   - `libcore.io.Linux.chown`, with `lchown` and `fchown` (`FileAttributes`): the app's own uid, its own, cache, shared and user
     groups and -1 succeed and change nothing, any other id is EPERM, a missing file ENOENT; before, all succeeded.
     ContextImpl asks for the cache group as it makes the cache folders. Not done: groups a permission gives (inet), and a file of the host's
-    that would not be the app's (EPERM on a device). `stat`, `lstat` and `fstat` answer the app's uid as owner and group too (Robolectric's
-    are 0, so giving a file the owner another has would be EPERM), and 0 for the system's folders (`/system`, `/dev`, `/proc` but for the process's own folders there...; `fstat` by the path the descriptor has open, so a file
+    that would not be the app's (EPERM on a device). `stat`, `lstat` and `fstat` answer the app's uid as owner and group too, and 0 for the system's folders (`/system`, `/dev`, `/proc` but for the process's own folders there...; `fstat` by the path the descriptor has open, so a file
     apksim serves from a host folder under a system path is the app's there). `getuid`, `geteuid`, `getgid` and `getegid` are
-    `Process.myUid()` (they were 0, so `chown(f, getuid(), getgid())` would be EPERM). Not done: `setuid` and its kind, which succeed and change nothing. Still
-    Robolectric's outside `/proc` (storage-and-device.md): inode 0, an empty answer for a missing file, and for `fstat` nothing but the owner. A Mac's
+    `Process.myUid()` (they were 0, so `chown(f, getuid(), getgid())` would be EPERM). `setuid`, `setgid`, `seteuid`, `setegid`, `setreuid` and `setregid`
+    take the app's own id and are EPERM for another (they succeeded and changed nothing). That differs from a device on purpose: its seccomp filter
+    ends an app with SIGSYS for each of them but `seteuid`, whatever the id. A Mac's
     `/proc/meminfo` and other files of the system's there are root's to `stat` and the app's to `fstat`, as an open one is a file of apksim's; a group of shared storage
     (`media_rw`) is not told. `fchmod`, which did nothing, is `chmod` of the file the descriptor has open.
+  - `libcore.io.Linux`'s calls on files (`OsFiles`; issue 1170): `stat`, `lstat`, `fstat`, `statvfs`, `fstatvfs`, `access`, `open`, `mkdir`, `mkfifo`,
+    `pipe2`, `rename`, `link`, `symlink`, `remove`, `unlink`, `realpath`, `sendfile`, `splice`, `readv`, `writev`, `ftruncate` and `posix_fallocate` do what the
+    system call of the name does or throw its errno. Most had no shadow and answered as if done (`rename` left both files, so a save through a
+    temporary file was lost), and Robolectric's `open` took its mode for the flags (`O_APPEND` wrote over the start), `stat` told of no inode, type or missing
+    file, `fstat` of nothing, and `mkdir` made parents. Names go through the JDK where its call is the system call (`Files.move` with `ATOMIC_MOVE` is
+    `rename(2)`): a launch asks `stat` and `mkdir`, and linking a first foreign function there would be time. `open`, `mkfifo`, `pipe2`, `statvfs` and `ftruncate` are the C
+    library's (`Libc`, looked up at the first call), with a Mac's flags and errors put into Linux's numbers; `OsConstants`' open flags are x86's, so
+    arm64 Linux needs that too. `fstat` is a stat of `/proc/self/fd/N`, or the Mac's own where devicepaths.c is not loaded (a stat of `/dev/fd/N` tells of another device and mode). The JDK's IOExceptions become errnos in `Errnos` (by class, else by the C library's words),
+    also for `read`, `write` and the like, which said EIO for everything; `strerror` has bionic's texts (every ErrnoException ended in `(null)`).
+    `FileUtils.copy` takes `sendfile` or `splice` once `fstat` tells the type (it read and wrote itself while the mode was 0), so those have to work, and `pipe2`,
+    through which it copies a socket: they copy through a buffer. These calls and `read`, `write`, `lseek` and `fsync` go through the JDK's channels, which close their file when the
+    thread is interrupted; `Descriptors.uninterruptible` turns that off (a cancelled job's `FileUtils.copy` closed the app's descriptor). A beamed app's `statvfs` is `StatFs`' made-up disk
+    (storage-and-device.md). `OsFilesTest`. Not done: `st_blocks` is the size's (a sparse file looks full), `posix_fallocate` sets no blocks aside on a Mac, only the length (by a 0 at the new last byte: `ftruncate` after a look at the size cut off what another thread wrote past it meanwhile; in the Linux image it is `fallocate`), `sendfile` to
+    an `O_APPEND` file works (EINVAL on a device), group and other bits stay the host's (as for `chmod`), and `Os.link` is allowed (SELinux refuses an app hard links).
+  - `libcore.io.Linux.mmap`, `munmap`, `msync`, `mincore`, `mlock` and `munlock` (`OsMemory`; issue 1172): the host's calls through `Libc`, so the address is
+    good for native code. They answered 0 and did nothing, and native code given that address crashed. A Mac's flags are translated; `mincore`, which has no error there for
+    memory that is not mapped, asks `msync` first. `MAP_FIXED` is EINVAL outside what the app mapped with `Os.mmap` and has not unmapped: anywhere else
+    it would be over the JVM's memory. `munmap` is passed on whatever the address, as native code's is (the memory may be native code's); a wrong one takes the JVM's away as a
+    device's takes ART's. A `mincore` array too short is EFAULT (AOSP writes past its end). Pages are the host's. `OsMemoryTest`. Not done: `madvise` (hidden;
+    nothing happens), executable mappings, and `SharedMemory` and `FileChannel.map`, which have their own.
   - `libcore.io.Linux.setxattr`, with `getxattr`, `listxattr` and `removexattr`: `user.` attributes, kept on the host's file through the JDK
     (macOS's and Linux's own, named alike), with the kernel's answers for flags, names and other namespaces (native.md, the same rules for native code). Before, nothing was kept, and
     `getxattr` and `listxattr` were null. Names under `user.apksim.` are apksim's (`markPushed`): not listed, ENODATA, and EPERM to set. EOPNOTSUPP where the host's file system has no attributes. Not done: external storage takes
@@ -98,6 +133,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   JDK's foreign memory API. Its natives had no shadow, so a peek answered 0 and a poke wrote nothing: protobuf's and other
   libraries' `Unsafe`-like code, which finds this class by reflection, lost what it wrote without an error. An address is
   the process's own, as on a device: a wrong one crashes the app there and here. `FrameworkNativesTest.libcoreMemory*`.
+- `ShadowSimKeyEvent` gives `KeyEvent.keyCodeToString` its names (Robolectric has only the way back, so it answered the
+  number, to apps too): injected keys, `input keyevent CODE` and a journey's `key` steps are named by it (issue 1129;
+  `InputUpgradeTest.aKeyCodeHasItsName`). `ShadowDeviceKeyCharacterMap` answers for the number pad's keys as Android's Virtual.kcm does:
+  character (none with Alt, digits only with Num Lock), label, number, match (`InputUpgradeTest.theNumberPadTypes`), and Caps Lock turns a letter's case around (`capsLockIsForLetters`). Not done: the other keys keep
+  Robolectric's answers, which differ with Alt (the plain letter, not an accent or nothing) and for the number of a letter (the letter, not 0), and the
+  number pad without Num Lock falls back to no arrow or Home.
 - `org.robolectric.shadows.ShadowSimDisplayManagerGlobal` (host.md) is apksim's subclass, not a copy: it overrides
   `ShadowDisplayManagerGlobal.addDisplay` and `changeDisplay` (a named device's panel, too: device-profiles.md). Check both still exist at a Robolectric upgrade (the
   `@Override`s fail the build).
@@ -217,7 +258,13 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   such a component (`StandInActivity`, `StartActivityTest#theAppsFactoryMakesAnActivityWhoseClassIsNotInTheApk`,
   `ci-smoke.sh`). Not done: an app's own `Instrumentation.newActivity` (plugin frameworks) is not asked, and
   `ActivityScenario.launch` for such a component still needs its class (the intent's class is looked up first).
-  Also, the four places where it ran the main looper until nothing was due call
+  Fifth, it counts lifecycle transitions on the main thread (each step through `transition` or
+  `invokeWhilePaused`, and `visible`/`windowFocusChanged` with their idles), and `whenSettled(Runnable)` runs the
+  system's side of a finish, recreate or start now when none is in progress, else posts it once the outermost one
+  ends: a main-thread park inside onStop ran apksim's posted finish between `ActivityScenario.close`'s stop and
+  destroy (instrumentation-tests.md, `FinishLifecycleTest`). Sixth, `pause`, `stop` and `destroy` do nothing to an
+  activity that is destroyed already. At an upgrade: re-apply all six (the comment at the top of the file lists them).
+  The four places where it ran the main looper until nothing was due call
   `ApksimLooper.idleStarting`, which stops after 100 ms in a running instance (a test run keeps Robolectric's idle).
 - `org.robolectric.shadows.ApksimLooper` (apksim's own, in that package for its package-private parts:
   `TestLooperManagerCompat`, `ShadowPausedLooper.shadowMsg`, `ShadowPausedMessageQueue.getIdleHandlersCopy`):
@@ -238,6 +285,9 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (`CppAssetManager2.package_ids_` and its theme's `packages_`, `ResourceUtils.get_package_id`) shift unsigned already.
   `scripts/check-mapped-resources.sh` maps and looks up every id. Re-copy the file and make the two changes again at
   every Robolectric upgrade.
+  - `GetResourceId` skips one leading `@` of the name, as `ResourceTypes.cpp`'s does: `getIdentifier("@mipmap/ic_launcher", null, package)`
+    is the resource, not 0 (Flutter's local notifications plugin asks so for its icon, and refused with `invalid_icon`).
+    `ResourcesUpgradeTest.missingResourcesAreReportedAsMissing`.
 - `org.robolectric.internal.bytecode.ShadowWrangler` (apksim's copy of Robolectric 4.18.1's, ahead of it on the class
   path): Robolectric 4.18.1 added a permanent `ClassValueMap<ShadowMethods>` cache (`cachedShadowMethods`) that eagerly
   calls `method.getParameters()` on every shadow method and pins ~1.9 MB of reflected `Method`, `Parameter`,
@@ -397,8 +447,7 @@ change every launch and the AOT cache, and open the JDK's internals to app code.
     one whose content was changed has no info. `getPackageInfo` keeps the certificate read without it.
     `InstalledPackageSignersTest`.
   - Not done: ZIP64 archives signed with v1 alone are refused. Scheme v4 needs a signature in the file system (incfs), so
-    asking for it is always refused, as on a device for a file outside of it. `Os.close` does nothing (above), so the
-    descriptor of a v1 APK closes once it is collected.
+    asking for it is always refused, as on a device for a file outside of it.
 - `CalendarDataUtility`, `LanguageTag`: `libcore.icu.LocaleData`, and through it `SimpleDateFormatData` and
   `DecimalFormatData`. Hidden API, which older code reads by reflection for month names or the first day of the week.
 - `CompoundEnumeration` (gone since JDK 9): `getResources` of a `BaseDexClassLoader` with shared libraries
@@ -452,12 +501,32 @@ same classes as `checkDescriptorCalls` in the stub census, which verifies that e
 Not done: reflection into the JDK's internals is not seen; nothing was compared with a device.
 
 Native methods of classes Robolectric does not instrument (issue 1096 fixed the zone names') are an UnsatisfiedLinkError
-when called, not a default. Public API that still fails so, seen in a probe of 2026-12-21, no issue yet:
+when called, not a default.
 
-- `android.util.Xml.parse` with a SAX handler: `org.apache.harmony.xml.ExpatParser`. It needs a parser of its own.
-  `javax.xml.parsers` is the JDK's and works.
+`android.util.Xml.parse` with a SAX handler, and `android.sax`, met that in `org.apache.harmony.xml.ExpatParser` and
+`ExpatAttributes` (issue 1168). `native/expatparser.c` (`libexpatparser`) answers their 20 natives: a C port of AOSP's
+`org_apache_harmony_xml_ExpatParser.cpp` over the system's Expat, macOS's `libexpat.1.dylib` and Ubuntu's `libexpat1` in
+the Linux image. So events, columns, messages and what is refused are Expat's, which a stand-in over the JDK's parser would
+not give (Xerces counts columns differently, words its errors differently and opens external entities).
 
-The time zone module's files were another such case, now answered (`android.text.format.Time` threw a
+- No shadow can answer for these classes. The library exports the methods under their JNI names, and the JVM finds them there
+  because `NativeExpat`, which loads it, has the framework's class loader. `FrameworkFlattener` puts the call to
+  `NativeExpat.load` into ExpatParser's static initializer, ahead of its first native, so only an app that parses loads
+  the library. Like the stand-ins above it is missing with `APKSIM_FLAT_FRAMEWORK=0`.
+- HotSpot's `NewStringUTF` and `GetStringUTFChars` use modified UTF-8 and Expat UTF-8: the port converts names, values and
+  lookups itself, or a character outside the BMP is garbage. HotSpot also allows no call into Java with an exception pending.
+- An external entity or DTD is never opened: `ExpatParser.handleExternalEntity` returns without an `EntityResolver`. An
+  entity bomb ends in Expat's own limit (`limit on input amplification factor ... breached`, Expat 2.4 on).
+- A parser's native memory waits for its finalizer, as on a device: a `Locator` kept past the parse still answers.
+- Checked: `XmlSaxTest`, in the image's suite over Ubuntu's Expat and in `mac-native` over macOS's; by hand also over
+  Expat 2.5.0, 2.6.1, 2.6.4 and 2.7.3, so its columns and messages are not one version's. And, by hand on a plain JVM with the framework's classes, 200,000 documents (cut short, bytes
+  changed, five encodings, namespaces on and off, resolvers, handlers that throw or parse again) gave the same events
+  and errors as AOSP's file over the same Expat, 50,000 of them under AddressSanitizer. Not compared with a device.
+- Not done: `javax.xml.parsers`, which gives the JDK's parsers, not Android's: they open external DTDs and entities
+  (issue 1169).
+
+A probe of 2026-12-21 found no other public API that still fails so. The time zone module's files were such a case,
+now answered (`android.text.format.Time` threw a
 NullPointerException in its constructor, `TimeUtils.getTimeZone` and `getTimeZoneIdsForCountryCode` an
 UnsatisfiedLinkError; `TimeZoneDataTest`). Three things were missing, and apksim.jar now has its own copy of a class
 for each, ahead of the framework's on the class path as `com.google.android.gles_jni` is:
@@ -466,7 +535,7 @@ for each, ahead of the framework's on the class path as `com.google.android.gles
   framework jar itself carries `tzdata`, `tzlookup.xml` and `telephonylookup.xml` under `usr/share/zoneinfo/`, and the
   readers take paths, so `dev.apksim.TimeZoneData` copies one into the process's scratch folder when it is first asked
   for (`Storage.scratch()`, whatever the app has made of `java.io.tmpdir`). An app that never asks pays nothing.
-- **The mapping.** `com.android.i18n.timezone.internal.MemoryMappedFile` used `Os.mmap` (unshadowed, answers 0) and the
+- **The mapping.** `com.android.i18n.timezone.internal.MemoryMappedFile` used `Os.mmap` (it answered 0 then; `OsMemory` maps now) and the
   `peek` natives of its package's `Memory` (absent). The copy maps the file as a ByteBuffer and hands it to the
   framework's own `ByteBufferIterator`.
 - **The log.** `com.android.i18n.util.Log` has a native that writes to liblog; the copy writes to logcat, tag `Log`.
@@ -474,7 +543,7 @@ for each, ahead of the framework's on the class path as `com.google.android.gles
 `java.util.TimeZone` and `java.time` are the JDK's and read its data, `android.icu` reads ICU's: the three can be of
 different releases. Not done: native code that opens `/apex/com.android.tzdata/etc/tz/versioned/*/tzdata` itself, or asks
 for `ANDROID_TZDATA_ROOT`, finds nothing; the module's `tz_version` is not in the framework jar, so the hidden
-`TzDataSetVersion.read` fails; `Os.mmap` still answers 0, for `libcore.io.MemoryMappedFile` too. Nothing was compared
+`TzDataSetVersion.read` fails. Nothing was compared
 with a device.
 
 `com.android.org.conscrypt.NativeCrypto` has the most such methods, and the probe found no public API that gets to one:

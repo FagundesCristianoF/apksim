@@ -67,7 +67,12 @@ and biometric prompts show as sheets on the window; notifications as a banner (c
 Saves go to `work/screenshots` (the sandbox keeps the app out of ~/Desktop). Option-drag pinches around the screen
 centre, Option-Shift-drag pans with two fingers, trackpad pinch/rotate map to two fingers. The status bar (clock,
 Wi-Fi, battery, dark icons when the app asks for light bars) and gesture handle are drawn over the app as layers,
-each only while the device has it and the app has not hidden it (`wshot` shows them, `shot` does not). The Mac and app clipboards stay in sync both ways. mailto links the
+each only while the device has it and the app has not hidden it (`wshot` shows them, `shot` does not). For a camera in the status bar,
+`DeviceControls` passes its horizontal bounds in device pixels. The window checks the clock's 16–56 point
+slot and the Wi-Fi/battery `W-60` to `W-16` point slot at the current zoom (`deviceScale`), shifting the clock
+8 points right or the right icons 8 points left of an overlapping camera (clamped clear of the clock). Streamed
+bars use the device density instead, with the same distances in dp.
+The Mac and app clipboards stay in sync both ways. mailto links the
 app opens outside itself go to the Mac's mail app, http(s) ones to the instance's own browser (browser.md), sign-ins
 included. The rest of this paragraph is what happens without its engine (`apksim browser install`): they go to the Mac's
 browser, and a browser sign-in comes back (issue 336,
@@ -185,7 +190,8 @@ whose callback the peer calls back, the callback echoed back as itself, then 10,
 that is not exported (refused), and lines for the connection's state and whether `linkToDeath` was told; below those
 its provider and broadcasts: "Use its provider" (getType on the main thread, then insert, update, query, delete, call
 `whoami` and a file on a worker thread; its provider that is not exported, refused) and "Ping the peer" (an explicit
-broadcast granting the test app's `SharedProvider` URI, answered by the peer's broadcast).
+broadcast granting the test app's `SharedProvider` URI, answered by the peer's broadcast). "Pick a sample" asks for a picture of a type that
+the test app's own `SamplePickerActivity` has (ACTION_PICK), as a button on the peer's main screen does.
 `apksim://timer` opens `TimerActivity`: a 60 s CountDownTimer, SystemClock's drift from the wall clock, counts of
 onUserInteraction, touches and keys, a "Sleep worker" (SystemClock.sleep on a thread) and "Sleep on main" (an uptime
 deadline waited for with SystemClock.sleep); `scripts/timer-check.py

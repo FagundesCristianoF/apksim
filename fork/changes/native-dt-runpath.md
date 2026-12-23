@@ -16,7 +16,7 @@
     - `native/elfloader.c`, `native/elfloader.h`: `origin_of`, `elf_in_runpath`, `Module.runpath`, `Module.origin`, the
       `DT_NEEDED` loop of `load_in`, whose `dir` is the folder of the class loader's libraries
     - `native/bionic_common.c`: `open_library`, with `elf_loaded_for` of `native/elfloader.c`
-    - `.github/workflows/ci.yml`: `loader_re` knows the fixture's files
+    - `scripts/ci-changes.sh`: `loader_re` knows the fixture's files
     - `testapks/loader-fixture/build.sh`: builds the fixture
     - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NativeLoaderTest.kt`: `aLibraryFindsOthersByItsRunpath`
     - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/DexLoadingTest.kt`: the three class loader tests

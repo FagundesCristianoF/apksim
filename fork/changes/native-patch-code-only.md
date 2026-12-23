@@ -11,7 +11,7 @@
 - Touches:
   - Upstream files changed:
     - `native/elfloader.c`: `in_data_section`, `patch_thread_pointer`
-    - `.github/workflows/ci.yml`: `loader_re` knows the fixture's files
+    - `scripts/ci-changes.sh`: `loader_re` knows the fixture's files
     - `testapks/loader-fixture/build.sh`: builds the fixtures
     - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NativeLoaderTest.kt`: `dataBetweenCodeIsLeftAlone`,
       `codeUnderADataHeaderIsChanged`

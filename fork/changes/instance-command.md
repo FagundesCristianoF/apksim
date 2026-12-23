@@ -17,8 +17,7 @@
     - `apksim`: the `instance` command, the usage text, `instances` in the sandbox's denied writes and in beam's denied
       reads
     - `runtime/src/main/java/dev/apksim/Host.java`: `stats` is not logged as a command
-    - `docker/Dockerfile`: `instance.py`
-    - `scripts/docker-build.sh`: the same
+    - `docker/scripts.list`: `instance.py`
     - `scripts/package-release.sh`: the same
     - `scripts/run-quick-checks.py`: the check's line
     - `scripts/ci-smoke.sh`: an instance in the image

@@ -28,6 +28,7 @@ good-faith summary, not legal advice.
 | [FFmpeg](https://ffmpeg.org/) 7.1.5 (Linux image: libavcodec's H.264, AAC and MP3 decoders and AAC encoder, libswscale and libavutil only; the HEVC decoder too in an image built with `VIDEO_DECODERS=h264,hevc`; built from the release tarball at https://ffmpeg.org/releases/ and linked statically into `libvtdecoder.so` and `libsimaudio.so`) | H.264, AAC and MP3 decoding and AAC encoding for MediaCodec, and H.264 for libwebrtc, on Linux | LGPL 2.1 or later (no GPL parts, no external libraries; its source is the tarball named in `docker/Dockerfile`, and the object files can be relinked with a modified FFmpeg by rebuilding the image) |
 | [Chrome for Testing](https://github.com/GoogleChromeLabs/chrome-for-testing) (not in a release or an image: `apksim browser install` downloads it from Google to `~/.apksim-browsers`) | An instance's own browser | Chromium: BSD 3-Clause and others (`chrome://credits`); Google's terms for Chrome for Testing |
 | The device catalogue in `apksim.jar` (`dev/apksim/catalog`): [android-device-catalog-parser](https://github.com/hossain-khan/android-device-catalog-parser)'s copy of Google Play Console's device catalogue, joined with the probes of [execubench](https://github.com/ExperimentalMachines/execubench). Changed: converted to tab-separated files, most fields left out, by `scripts/import-device-catalog.py`, which has the commits | `--device BRAND/CODENAME`, `apksim devices` | Apache 2.0 (the text is in [LICENSE](LICENSE)) |
+| [Expat](https://libexpat.github.io/) (Linux image, `libexpat1` from the distribution's package, linked dynamically by `libexpatparser.so`; macOS uses the system's own) | `android.util.Xml.parse` with a SAX handler | MIT; notice below |
 | Mesa (Linux image) | Software GLES/EGL | MIT and others |
 | Facts from [android-device-catalog-parser](https://github.com/hossain-khan/android-device-catalog-parser) and [execubench](https://github.com/ExperimentalMachines/execubench) (single values in `devices.tsv`) | Hardware figures of the named devices | Apache 2.0 |
 | Facts from [LineageOS](https://github.com/LineageOS)'s device trees (battery capacity and refresh rate; the repository, commit and file of each are in `scripts/device-figures.tsv`) and from the Android SDK's [device definitions](https://android.googlesource.com/platform/tools/base) (panel sizes) | The battery and panel of devices in the catalogue | Apache 2.0 |
@@ -38,6 +39,35 @@ other libraries (Apache 2.0) that Gradle resolves when it is built; its `webrtc`
 `io.getstream:stream-webrtc-android` (Apache 2.0, with libwebrtc, BSD 3-Clause). Neither ships in a release or the image.
 
 Running an APK does not change the APK's own license, and apksim's license does not apply to it.
+
+`native/expatparser.c` (`libexpatparser`) is a C port of Android's `org_apache_harmony_xml_ExpatParser.cpp` (Copyright 2008
+The Android Open Source Project, Apache 2.0, the same text as [LICENSE](LICENSE)). Its header says what was changed.
+
+## Expat
+
+```
+Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper
+Copyright (c) 2001-2025 Expat maintainers
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
 
 ## Robolectric
 

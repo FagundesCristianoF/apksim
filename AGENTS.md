@@ -37,7 +37,7 @@ scripts/build.sh && scripts/train.sh          # after Java changes; without trai
 scripts/build-native.sh                        # after any native/ change (no retrain needed)
 ./apksim --headless --control 7400 testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk
 python3 scripts/drive.py 7400 'wait 3000' 'tap 720 1690' 'wait 3000' 'frames' 'fps' 'quit'
-scripts/relaunch.sh PORT APK [LOG]             # restart yours: a launch while the old one holds the port leaves the old build running
+scripts/relaunch.sh PORT APK [LOG] [OPTS...]   # restart yours (OPTS such as --headless go to apksim): a launch while the old one holds the port leaves the old build running
 python3 scripts/bench.py 5 <apk> [<apk>...]   # launch times, cold and warm (--cold / --warm for one, --load 2x: busy Mac)
 ./apksim --instrument TEST.apk [-e class a.B#m] APP.apk    # androidTest run; scripts/instrument.py for suites
 python3 scripts/run-quick-checks.py -j 4       # CI's quick checks
@@ -59,7 +59,7 @@ command or issue number, `grep -rn NAME docs/internals docs`.
 - `launch.md`: the launcher and its JVM flags, `Main`, the AOT cache, "Warm launches" (standbys), launch and memory
   benchmarks.
 - `host.md`: `Host`'s frame loop, vsync and clock, input, the activity stack, crashes and exits, `settle`.
-- `control-commands.md`: every `--control` command and the class behind it.
+- `control-commands.md`: every `--control` command and the class behind it, and the JVM client in `client/`.
 - `manager.md`: `manager/`, the SwiftUI app over `apksim instance`.
 - `mac-window.md`: "Simulator features": the window, menus, launch options, device identity, the `apksim://` screens.
 - `browser.md`: an instance's own browser for links and sign-ins (`InstanceBrowser`, `apksim browser`), its engine, proxy.
@@ -76,6 +76,7 @@ command or issue number, `grep -rn NAME docs/internals docs`.
 - `device-catalogue.md`: `--device BRAND/CODENAME`, `apksim devices`: 25,418 real devices, which value a launch takes, the JSON.
 - `adb.md`: "adb device". `serve-and-beam.md`: "apksim serve", `apksim beam`, "MCP server".
 - `recording.md`: the flight recorder, `apksim replay`, journeys, `--coverage`, `--record-profile`.
+- `health-services.md`: Wear OS Health Services.
 - `fold-and-skins.md`: folding devices, skins. `external-binders.md`: `ExternalBinders`.
 - `external-service-trace-note.md`: the Google Play services pilots (`WearablePilot`, `FusedLocationPilot`).
 - `native.md`: the ELF loader and the bionic shim.

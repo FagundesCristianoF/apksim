@@ -246,7 +246,7 @@ check new variadic ones against `bionic.c`. Condition variables keep the clock `
 relative wait. It used to return at once, and two of WebRTC's threads spun a core each for as long as an app with
 libjingle ran. `jnibridge.c`'s `fill_args` parks a native thread that calls into Java once the VM is exiting (JVMTI
 then gives no signature; reading it crashed short test runs' exits while WebRTC's threads were starting). `syscall()` (`s_syscall`) takes Linux arm64's numbers: gettid, getpid, getrandom,
-futex WAIT/WAKE (on `os_sync_wait_on_address`) and the rest of `rawsyscalls.c`'s table; what that lacks is ENOSYS. libc++abi's guard for function-local
+futex WAIT/WAKE (on `os_sync_wait_on_address`), the PI locks (native.md "Futexes that know their owner") and the rest of `rawsyscalls.c`'s table; what that lacks is ENOSYS. libc++abi's guard for function-local
 statics needs the first two: with gettid -1 on every thread, two threads meeting at one static aborted an app now
 and then at WebRTC start ("__cxa_guard_acquire detected recursive initialization", which it logged via syslog).
 libjnigraphics (`native/jnigraphics.c`, the same file in the Linux build; `NativeBitmaps` for the Java side):
@@ -313,7 +313,9 @@ else 1280x720. `camera` lists the sizes. CameraX counts a size larger than the d
 822x1782) as a RECORD stream, so two such use cases are no LIMITED combination, as on a device with that display. A front
 camera alone with android.hardware.camera declared (it means a back camera) made CameraX refuse to start ("Expected
 camera missing from device"). `ShadowSimCameraManager`: openCamera throws SecurityException without CAMERA (Robolectric
-opened it anyway). Robolectric's CameraDevice opens and configures sessions but never produces a frame, so
+opened it anyway). A camera a test leaves open is free in the next one, and the availability callbacks still registered
+hear so, as CameraX's one for the process waits for it (SimRunner's reset: Robolectric runs only its own shadows'
+`@Resetter`s, `CameraLeftOpenTest`). Robolectric's CameraDevice opens and configures sessions but never produces a frame, so
 `ShadowSimCameraCaptureSession` hands capture, burst and repeating requests (Handler or Executor), stopRepeating,
 abortCaptures and close to `FakeCamera`, which runs them on its own thread (`apksim-camera`) at 30 fps, as a device
 does: each frame takes the next single capture, else the repeating request; draws the `Scene` (colour bars, a white bar

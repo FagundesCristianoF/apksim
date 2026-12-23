@@ -10,7 +10,7 @@
   - A change under `manager/` alone starts no `startup-gate`, and `manager.yml` tests it.
 - Touches:
   - Upstream files changed:
-    - `.github/workflows/ci.yml`: `manager/` and `manager.yml` in `linux_only`
+    - `scripts/ci-changes.sh`: `manager/` and `manager.yml` in `linux_only`
     - `AGENTS.md`: the line of `manager.md` in the index
     - `docs/internals/scripts-docs-ci.md`: `manager.yml`
   - New files of the fork:
