@@ -480,9 +480,37 @@ with a device.
 `com.android.org.conscrypt.NativeCrypto` has the most such methods, and the probe found no public API that gets to one:
 `X509TrustManagerExtensions` and `SSLSockets` are shadowed; `SSLEngines` takes Conscrypt's engines only, and those here are
 the JDK's; `DevicePolicyManager`'s certificate store hashes names in Java; `KeyChain`'s keys and chains are refused before
-that ("User must be unlocked"). `SSLCertificateSocketFactory.createSocket` fails, but for another reason: it casts the JDK's socket
-to Conscrypt's (ClassCastException). No check fails for a new path onto such a native: `docs/stub-census.tsv` lists them
-as `unshadowed`, and `scripts/stub-census.java` would be the place, beside `checkDescriptorCalls`.
+that ("User must be unlocked"). `SSLCertificateSocketFactory` casts its sockets to Conscrypt's class (ClassCastException for the
+JDK's), so `ShadowSimSSLCertificateSocketFactory` makes them: see "The platform's old TLS socket factory" below. No check
+fails for a new path onto such a native: `docs/stub-census.tsv` lists them as `unshadowed`, and `scripts/stub-census.java`
+would be the place, beside `checkDescriptorCalls`.
+
+### The platform's old TLS socket factory
+
+`android.net.SSLCertificateSocketFactory` (deprecated, still used: a social app's own HTTP client) could make no socket here.
+Its context is "TLS" of the provider "AndroidOpenSSL", which does not exist here, so it fell back to the default factory
+without the app's trust and key managers; then each `createSocket` cast the JDK's socket to Conscrypt's and threw
+ClassCastException, which the app reported as a lost connection. `ShadowSimSSLCertificateSocketFactory` makes the sockets
+from the JDK's TLS with the settings in the framework's own fields: the managers, `getInsecure`'s trust in every chain, ALPN,
+and the handshake timeout and host name check of a secure factory's socket that was made for a name. The check is the
+app's default `HostnameVerifier`, else Android's `OkHostnameVerifier`. `SSLSessionCache.install` refused every context, as
+none is Conscrypt's; it accepts them and keeps nothing on disk. A socket made for a name comes back with its handshake done,
+so the app's own `startHandshake()` must do nothing: `Net.startHandshake`, for every socket of the JDK's
+(docs/network.md "Where it hooks"). A handshake that fails closes the socket; a wrong name does not, as in the framework.
+`getInsecure`'s trust takes any chain, but checks the name for a user who asked TLS for that (`HttpsURLConnection`).
+An IPv6 address is compared in the JDK's spelling (`Net.nameInCertificate`), as `OkHostnameVerifier` compares text.
+`SslCertificateSocketFactoryTest` (not run on a device).
+
+Not done: while the network engine carries a connection (a mapping, conditions, a rule, recording), a secure factory's
+socket for an address has that address checked as its name, since the engine connects first and layers TLS on that; the
+ALPN, protocols and cipher suites the engine sets for the handshake with the server come after the factory's own handshake,
+so the factory's ALPN holds; and the engine checks the name for an insecure factory too. Also not done: a handshake timeout
+for a socket whose handshake the app starts (made without a name, for an address, or insecure); channel ids; a write
+timeout; `setHostname` on a socket to an address and port this factory has a session with: the JDK resumes that session and
+sends the names it was made with, where Conscrypt sends the new one; a call through a variable of the type
+SSLCertificateSocketFactory is not seen by the network engine (docs/network.md "Where it hooks" lists the JDK's types).
+`HttpsURLConnection.getDefaultHostnameVerifier()` answers the JDK's in app code, which refuses every name. No provider is
+named "AndroidOpenSSL".
 
 ## Services Robolectric lacks
 
