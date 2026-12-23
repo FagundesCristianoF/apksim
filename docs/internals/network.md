@@ -188,12 +188,16 @@ cached DNS placeholders. Capture stays off unless the recorder or inspector need
 restarted later keeps recorded networking only for `replayNetwork=recorded`.
 
 **A debugging proxy (HTTPS).** `--jvm -Dhttps.proxyHost/-Dhttps.proxyPort` (and `http.`) send the JDK's connections
-through Charles or mitmproxy; `--jvm -Djavax.net.ssl.trustStore=FILE` with `trustStorePassword` gives them the proxy's
-CA. The ordinary macOS profile denies `~/.config` and the other folders, and the JDK does not fail on an unreadable
-trust store: it logs "Inaccessible trust store" (visible with `-Djavax.net.debug=ssl`) and uses its own cacerts, so
-every TLS connection fails. The launcher therefore allows read of that one file: the last such option, resolved through
-links; never a folder, a path with `"` or `\`, `NONE` or a missing file; not in a beamed app's profile.
-`scripts/check-sandbox-writes.sh` checks it. A warm standby is not used for such a launch (the option is not one a
+through Charles or mitmproxy. Only the `--jvm` form is honoured (not `JAVA_TOOL_OPTIONS` or other environment settings).
+`--jvm -Djavax.net.ssl.trustStore=FILE` with `trustStorePassword` replaces the JDK's certificates, so FILE is a copy of
+the JDK's `lib/security/cacerts` with the proxy's CA imported, not the CA alone. The ordinary macOS profile denies
+`~/.config` and the other folders, and the JDK does not fail on an unreadable trust store: it logs "Inaccessible trust
+store" (visible with `-Djavax.net.debug=ssl`) and uses its own cacerts, so every TLS connection fails. The launcher
+therefore allows read of that one file when it lies under the home folder: the last such option, resolved through
+links, and the JVM is given the resolved path. Each hop's folder and the final file must be under the home folder and
+under no folder the profile lets the app write (STATE, a checkout's work/, the output options), so a link an app planted
+there gets nothing. Never a folder, a path with `"` or `\`, `NONE` or a missing file; not in a beamed app's profile.
+Files outside the home folder are readable already and get no rule. `scripts/check-sandbox-writes.sh` checks it. A warm standby is not used for such a launch (the option is not one a
 standby takes), so its profile is never stale. Not done: the proxy for WebKit pages (webview.md).
 
 ## The page proxy
