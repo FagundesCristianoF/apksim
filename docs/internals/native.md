@@ -27,6 +27,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   ClassLoader …". A library inside an archive (`plugin.apk!/lib/ABI/libfoo.so`) must be stored, as on a device, and is
   copied with its neighbours to the process's scratch folder. Nothing is unloaded. Checked by `DexLoadingTest` on
   `pluginfixture.c`.
+- **An app for another ABI** (`ElfLoader.noteOtherAbis`): an app without a library for this machine's ABI may have some for
+  others (the ABI splits `Splits` left out count). Its first launch reads that from the APKs into `lib/.other-abis`; each
+  launch says that none of them loads and which build to use, and the exit line of a crash says it again; a crash over a
+  library comes without the line that suggests another engine. A device that runs 64-bit apps alone, as the one here, refuses to
+  install such an app (INSTALL_FAILED_NO_MATCHING_ABIS), and one with the app's ABI too runs it; here it starts, since some get far without them. Checked by `check-exit-statuses.sh` and `split-fixture-check.sh`.
 - **`FindClass` and `NewObjectArray` are ART's, not HotSpot's** (`jniclasses.h`, in both bridges): HotSpot's initialize
   the class, ART's leave it as it is. `FindClass` (`s_find_class`, `ElfLoader.findFromNative`) asks the loader of the
   class whose native method calls. In `JNI_OnLoad` that is the library's loader, but for a native method `JNI_OnLoad`
@@ -317,7 +322,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `/proc/meminfo` and `getMemoryInfo` say 8 GB. Uptime, loads and the number of processes are the Mac's. On Linux `sysinfo`
   tells of the host on a named device too, where `sysconf` tells of the device.
 - `mallinfo` (Mac and Linux) gives the host allocator's bytes in the fields Android's allocator fills: `hblkhd` and `usmblks` mapped, `uordblks` in use,
-  `fsmblks` and `fordblks` the rest. glibc's own has 32-bit fields. On a Mac it walks the heap, so it takes longer the more is allocated: about
+  `fsmblks` and `fordblks` the rest. macOS 15's zones report less mapped than in use: the mapped fields then hold what is in use. glibc's own has 32-bit fields. On a Mac it walks the heap, so it takes longer the more is allocated: about
   0.1 ms with little, 1.3 to 1.6 ms with one to two million blocks, which an app that asks at each frame would feel. `__cfi_slowpath` and `__cfi_slowpath_diag`, which
   libraries built with `-fsanitize=cfi-cross-dso` ask about each indirect call out of them, let every call through, as a device does for a
   function of a library built without CFI. A bad call into one built with CFI goes through too, where a device ends the process.
@@ -334,7 +339,16 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the `open()` that makes it has a descriptor (an empty new one is asked about 20 ms later); and a write or close can be seen before its knote's event (IN_MODIFY is then said first, once). A file cut shorter has only a changed attribute for kqueue: its size says it was modified. A file whose name does not lead
   to it is looked for by its descriptor (F_GETPATH), not only in the names just read, which a rename meanwhile can leave out. IN_Q_OVERFLOW comes as soon as an event is lost, in the room kept for it, since there may be no later event. *Not done*: IN_OPEN, IN_ACCESS and IN_CLOSE_NOWRITE never come; changes in quick succession can be
   told as one (a file made and deleted between two looks is not told at all; two files that swap names are told as two moves); a `truncate` by path is followed by an IN_CLOSE_WRITE, which Linux does not send; writes to a file by another
-  process are closed at once as far as IN_CLOSE_WRITE goes; at most 4,096 watched files and folders in the process have a descriptor (`MAX_FILES`), and past that a file is followed by name only: its writes, closes and changed attributes are not told; so is a symlink or a pipe always, and one moved to another watched folder is an IN_DELETE there and an IN_MOVED_TO here, not a pair; a `dup` of the fd is a plain socket. `inotifyfixture.c` / `InotifyTest`; an earlier version of the same source as a program (`-DMAIN`) passed on a Linux 6.8 kernel, 3 of 3 runs.
+  process are closed at once as far as IN_CLOSE_WRITE goes; a symlink or a pipe is followed by its name only, and one moved to another watched folder is an IN_DELETE there and an IN_MOVED_TO here, not a pair; a `dup` of the fd is a plain socket.
+  **Large folders.** At most 4,096 watched files and folders in the process have a descriptor (`MAX_FILES`). The thread looks at a file past that by its name every half a second (`looks`; with more than 2,500 of them, a fiftieth of its time),
+  and says what its size, times and mode tell: its writes, closes and changed attributes come up to half a second late, several writes in between as one, and a write that is followed by an older `utimes` before the look is an IN_ATTRIB alone. Where it was moved to is found by its number (`/.vol/DEV/INO`). It gets a descriptor
+  when one is free. `inotify_add_watch` opens a folder's first 512 files and the thread the others, so that its caller, often the main thread, does not wait for them: 3 ms for 100 files, 23 ms for 4,000 and 29 ms for 6,000, measured alone on a busy Mac,
+  where opening all 4,000 took 92 ms. 6,000 files left alone cost 1% of a core, 20,000 cost 2%. *Not done*: a new name in a large folder is compared with all of its names, on the thread. `inotifyfixture.c` / `InotifyTest` (`crowd` has 5,000 files); an earlier version of the same source as a program (`-DMAIN`) passed on a Linux 6.8 kernel, 3 of 3 runs.
+  `android.os.FileObserver` is on it too (`ShadowSimFileObserver`, `fileobserver.c`; storage-and-device.md "System state an app reads").
+- **Folders as lists** (`bionic.c`): `readdir`, `readdir64`, `readdir_r`, `scandir`, `scandirat`, `alphasort` and the `64` names give Android's `struct dirent` (its
+  `d_type` at 18 and `d_name` at 19, where the Mac's are at 20 and 21), a `scandir`'s filter and comparison get them too, and each entry and the list are the app's to
+  `free`. Before, only `readdir` was there: the others were missing imports, and `scandir` failed with ENOSYS. A filter's or comparison's own `errno` is not an error,
+  as in bionic. `libcfixture.c` `check_folder_lists`.
 - Also for Flutter (Mac only): `sched_setaffinity` succeeds and changes nothing,
   `sched_getaffinity` gives every CPU, `__sched_cpucount` (CPU_COUNT) counts them, `pthread_getschedparam` gives
   SCHED_OTHER (Linux's 0) at 0; `__openat_2`, `lseek64`, `malloc_usable_size` (`malloc_size`), and `__gnu_strerror_r`
