@@ -75,10 +75,10 @@ class InstalledPackageSignersTest {
     }
   }
 
-  /** The browser and the WebView provider are apksim's own packages: their signer says so, not Google. */
+  /** The browser, the documents app and the WebView provider are apksim's own packages: their signer says so, not Google. */
   @Test fun standInsDoNotClaimTheirNamesakesSigner() {
     assumeTrue(System.getProperty("apksim.apk") != null)
-    for (name in listOf("com.android.chrome", "com.google.android.webview")) {
+    for (name in listOf("com.android.chrome", "com.google.android.documentsui", "com.google.android.webview")) {
       assertTrue(name, installed(name))
       val der = pm.getPackageInfo(name, modern).signingInfo!!.apkContentsSigners.single().toByteArray()
       val cert = CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(der)) as X509Certificate

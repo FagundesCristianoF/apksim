@@ -204,7 +204,6 @@ final class InstallState {
       android.content.pm.PackageInfo pi = new android.content.pm.PackageInfo();
       pi.packageName = DOCUMENTS;
       pi.versionName = "17";
-      pi.signatures = new android.content.pm.Signature[0];
       pi.applicationInfo = new android.content.pm.ApplicationInfo();
       pi.applicationInfo.packageName = DOCUMENTS;
       pi.applicationInfo.nonLocalizedLabel = "Files";

@@ -34,7 +34,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   private static final java.util.Map<String, CachedSigners> cachedSigners = new java.util.concurrent.ConcurrentHashMap<>();
 
   /**
-   * The certificate of a package that is not there as an APK (the stand-in browser and WebView): apksim's own, whose
+   * The certificate of a package that is not there as an APK (the stand-in browser, documents app and WebView): apksim's own, whose
    * subject is "apksim stand-in package". Such a package is not its namesake, so it does not name the namesake's signer:
    * an app that checks for that one is told no. Its key was not kept, so nothing else can be signed with it.
    */
