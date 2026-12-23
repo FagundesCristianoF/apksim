@@ -83,6 +83,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   for a scan including process startup, the 123 MB mpv APK 0.11–0.17 s (three runs each).
   `coverage-diff.py` / `coverage-diff-check.py` (changed lines of a PR against merged coverage; CI quick check on made-up
   files; docs/coverage.md "Changed lines"),
+  `check-native-libs.sh` (CI quick check, `NativeLibsCheck`: which entries of an APK are put in the app's library folder; native.md),
   `native-census.py` (CI quick check: every NDK symbol has a status in `scripts/native-census.tsv`, the shims' tables and the
   generated `native/native_census.h` agree with it, and no variadic or `va_list` function is taken from macOS; `--update`,
   `--compare`; native.md "The native census"), `gen-ndk-returns.py` (makes `scripts/ndk-variadics.tsv`, `native/ndk_returns.h` and `native/gles_abi.h` from an NDK), `native-stubs-check.py` (in
@@ -207,6 +208,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   stand-ins and with a `stat` that answers something else or a line too many. A pattern needs a line in the script's own
   list of BSD-only calls, or the check fails. `--shims DIR` writes the stand-ins, with which release.yml's
   package job trains the installed release and looks for a per-APK cache with a numeric name),
+  `check-stop-standbys.sh` (CI quick check: `--stop-standbys` ends the standbys its `.pid` files name, no process that
+  has a dead one's number, and nothing `ps` does not answer for; launch.md),
   `check-state-folders.sh` (CI quick check: where an installed release keeps its state, the one-time move out of `~/.apksim` that leaves droidsim's files, `APKSIM_HOME` and a checkout, on stand-in installs in a HOME of its own, a space in the Mac's path included; `--e2e APK` on a Mac also launches the APK from an installed release made of this checkout, cold and with a standby, and crashes it for the hook),
   `check-no-network.sh` (Mac only, a quick check and a step of the Mac jobs, about 5 s: what an app under `--no-network` reaches, with `no-network-probe.c` started in the JVM's place from a stand-in install, and `OwnNameCheck` in a real JVM once `work/apksim.jar` is built; network.md "What `--no-network` holds"),
   `check-device-catalog.py [--apk APK [DEVICE...]]` (a quick check: the catalogue's files, `apksim devices` with a made-up list of model
