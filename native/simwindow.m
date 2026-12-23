@@ -605,7 +605,8 @@ static BOOL gestureActive;
 }
 // A Mac keyboard as an Android hardware keyboard. Keys go as key events with their modifiers (EV_KEY's x is the
 // Android meta state): Control shortcuts (Ctrl+A, Ctrl+Z), Shift-selection, and Option+arrow, which moves by word on
-// a Mac and is Ctrl+arrow on Android. Typing goes as characters. Command belongs to the Mac's menus.
+// a Mac and is Ctrl+arrow on Android. Typing goes as characters. Command belongs to the Mac's menus. y 2: pressed on a
+// keyboard (SimWindow.TYPED), which the app's key events say.
 static int androidMeta(NSEventModifierFlags f) {
   int m = 0;
   if (f & NSEventModifierFlagShift) m |= 0x1;      // META_SHIFT_ON
@@ -641,11 +642,11 @@ static int androidMeta(NSEventModifierFlags f) {
     if (ch >= '0' && ch <= '9') code = 7 + (ch - '0');   // KEYCODE_0..9
   }
   if (code) {
-    post(EV_KEY, (float)meta, 0, (float)code);
+    post(EV_KEY, (float)meta, 2, (float)code);
     return;
   }
   NSString *s = e.characters;
-  for (NSUInteger i = 0; i < s.length; i++) post(EV_CHAR, 0, 0, (float)[s characterAtIndex:i]);
+  for (NSUInteger i = 0; i < s.length; i++) post(EV_CHAR, 0, 2, (float)[s characterAtIndex:i]);
 }
 // While a viewer elsewhere is attached (a browser tab streaming this instance: apksim beam's "Show in Simulator"), the
 // close button hides the window and the app runs on in the tab. Likewise for a canvas window. Cmd+Q still ends it.
@@ -2147,6 +2148,21 @@ JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeClick(JNIEnv *env, jclass
                                  modifierFlags:0 timestamp:now + i * 0.05 windowNumber:win.windowNumber context:nil
                                    eventNumber:0 clickCount:1 pressure:i == 0 ? 1 : 0];
       [win sendEvent:e];
+    }
+    dispatch_semaphore_signal(done);
+  });
+  dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+}
+
+// A press of the Mac's key CODE, sent through the window as a real one; it need not be the key window (`window key CODE`).
+JNIEXPORT void JNICALL Java_dev_apksim_SimWindow_nativeKey(JNIEnv *env, jclass c, jint code) {
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  onMain(^{
+    NSWindow *win = simWindow;
+    for (int i = 0; i < 2; i++) {
+      [win sendEvent:[NSEvent keyEventWithType:i == 0 ? NSEventTypeKeyDown : NSEventTypeKeyUp location:NSZeroPoint
+                                 modifierFlags:0 timestamp:[NSProcessInfo processInfo].systemUptime windowNumber:win.windowNumber
+                                       context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:(unsigned short)code]];
     }
     dispatch_semaphore_signal(done);
   });
