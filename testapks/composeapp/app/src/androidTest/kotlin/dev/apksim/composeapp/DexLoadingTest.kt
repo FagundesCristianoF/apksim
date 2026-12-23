@@ -1,5 +1,6 @@
 package dev.apksim.composeapp
 
+import android.icu.util.VersionInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -43,6 +44,7 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class DexLoadingTest {
+  private val mac = System.getProperties().getProperty("os.name").orEmpty().startsWith("Mac")
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
   private val host: ClassLoader = DexLoadingTest::class.java.classLoader!!
   private val dir = File(instrumentation.targetContext.codeCacheDir, "dexload")
@@ -816,6 +818,36 @@ class DexLoadingTest {
     assertEquals(1, natives.getMethod("loads").invoke(null))
     // The app's own library of the name the plugin's other one has is still the app's.
     System.loadLibrary("onloadgrand")
+  }
+
+  /** An ICU of the plugin's own under the device's names: for what its library needs, and for what that opens. */
+  @Test
+  fun itsOwnIcuComesBeforeTheDevices() {
+    // What its libraries lack is undefined through them, though the device's ICU has it.
+    assertEquals("40 2 0 0", icuAnswers("libicuuc.so", "libicui18n.so"))
+  }
+
+  /** The same library without the two beside it needs and opens the device's, and finds its functions through itself. */
+  @Test
+  fun withoutAnIcuOfItsOwnItGetsTheDevices() {
+    // The library asks for ICU 78, and only a Mac has the device's here.
+    assumeTrue(VersionInfo.ICU_VERSION.major == 78)
+    assumeTrue(mac || System.getProperties().stringPropertyNames().none { it.startsWith("apksim.") })
+    val (digit, collations, throughI18n, throughItself) = icuAnswers().split(" ").map { it.toInt() }
+    assertEquals(7, digit)
+    assertTrue("$collations collations", collations > 2)
+    assertEquals(1, throughI18n)
+    assertEquals(1, throughItself)
+  }
+
+  private fun icuAnswers(vararg own: String): String {
+    val libraries = File(dir, "ownicu${own.size}").apply { mkdirs() }
+    for (name in own.asList() + "libownicu.so") {
+      instrumentation.targetContext.assets.open("ownicu/${ABI}/$name").use { from -> File(libraries, name).outputStream().use { from.copyTo(it) } }
+    }
+    System.clearProperty("ownicu.answers")
+    load(native(DexClassLoader(pluginApk().path, null, libraries.path, host)), "ownicu")
+    return checkNotNull(System.clearProperty("ownicu.answers"))
   }
 
   @Test

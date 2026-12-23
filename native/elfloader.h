@@ -97,6 +97,8 @@ int elf_in_runpath(const Module *m, const char *name, char *path, size_t len);  
 void *elf_find(Module *m, const char *name);
 int elf_local_group(Module *root, Module **group, int max);  // root and its transitive DT_NEEDEDs, breadth first
 void *elf_find_in_group(Module *root, const char *name);  // dlsym(handle, name): root and its DT_NEEDEDs
+// Whether root or a library it needs needs a system library of this kind (ELF_SYSTEM...) and gets the system's.
+int elf_group_needs(Module *root, int system);
 void *elf_find_global(const char *name);  // in the app's own libraries
 void *elf_find_visible(Module *from, const char *name);  // what from's code sees: its loader's libraries, the app's
 void *elf_find_next(const void *caller, const char *name);  // dlsym(RTLD_NEXT) from code at caller
@@ -114,12 +116,16 @@ size_t raw_thunks_size(int calls, int reads);
 int raw_patch(uint8_t *code, size_t size, uint32_t **thunks);
 #endif
 
-// Whether a device has this library for every app: 0 no, else whether the shim has any of its functions.
-enum { ELF_SYSTEM = 1, ELF_SYSTEM_UNIMPLEMENTED = 2 };
+// Whether a device has this library for every app: 0 no, else whether the shim has any of its functions. The app's own
+// library of that name goes ahead of all but an ELF_SYSTEM one, which no app carries.
+enum { ELF_SYSTEM = 1, ELF_SYSTEM_UNIMPLEMENTED = 2, ELF_SYSTEM_AFTER_APP = 3 };
 int elf_system_lib(const char *basename);
 
 // bionic.c: the Android C library as seen by loaded code.
 void *bionic_lookup(const char *name);
+#ifdef __APPLE__
+void *icu_lookup(const char *name);  // icu.c: the device's ICU, which bionic_lookup asks too
+#endif
 // bionic_common.c: what both hosts' shims share.
 void *missing_stub(const char *name);
 void *gles_symbol(const char *name);   // a GL or EGL function by name (dlsym, eglGetProcAddress), or NULL

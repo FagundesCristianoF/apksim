@@ -232,6 +232,20 @@ static int local_group(Module *root, Module **group, int max) {
   return n;
 }
 
+int elf_group_needs(Module *root, int system) {
+  pthread_mutex_lock(&load_lock);
+  Module *group[GROUP_MAX];
+  int n = local_group(root, group, GROUP_MAX), found = 0;
+  for (int i = 0; i < n && !found; i++) {
+    for (const uint64_t *e = group[i]->dynamic; e && e[0] != DT_NULL && !found; e += 2) {
+      const char *name = group[i]->strtab + e[1];
+      found = e[0] == DT_NEEDED && elf_system_lib(name) == system && !needed_by(group[i], name);
+    }
+  }
+  pthread_mutex_unlock(&load_lock);
+  return found;
+}
+
 int elf_local_group(Module *root, Module **group, int max) {
   pthread_mutex_lock(&load_lock);
   int n = local_group(root, group, max > GROUP_MAX ? GROUP_MAX : max);
@@ -1045,14 +1059,14 @@ static int move_eh_frame(const Module *m, const uint8_t *file, size_t file_size,
 }
 #endif
 
-// The libraries a device has for every app (the NDK's): a DT_NEEDED on one loads, its symbols coming from the shim, the
-// host or a stub. scripts/so-imports.py reads this list.
+// The libraries a device has for every app (the NDK's, and ICU's two, which the NDK lacks): a DT_NEEDED on one loads, its
+// symbols coming from the shim, the host or a stub. scripts/so-imports.py reads this list.
 static int is_system_lib(const char *n) {
   static const char *sys[] = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libEGL.so", "libGLESv1_CM.so",
                               "libGLESv2.so", "libGLESv3.so", "libOpenSLES.so", "libjnigraphics.so", "libz.so", "libstdc++.so",
                               "libmediandk.so", "libaaudio.so", "libnativewindow.so", "libnativehelper.so", "libvulkan.so",
                               "libOpenMAXAL.so", "libamidi.so", "libbinder_ndk.so", "libcamera2ndk.so", "libicu.so",
-                              "libneuralnetworks.so", "libsync.so", NULL};
+                              "libneuralnetworks.so", "libsync.so", "libicuuc.so", "libicui18n.so", NULL};
   for (int i = 0; sys[i]; i++) {
     if (!strcmp(n, sys[i])) return 1;
   }
@@ -1064,9 +1078,11 @@ int elf_system_lib(const char *n) {
 #ifdef __APPLE__
   extern int aaudio_enabled(void);
   if (!strcmp(n, "libaaudio.so") && aaudio_enabled()) return ELF_SYSTEM;
+  if (!strcmp(n, "libicuuc.so") || !strcmp(n, "libicui18n.so")) return ELF_SYSTEM_AFTER_APP;  // icu.c
 #endif
   static const char *none[] = {"libvulkan.so", "libaaudio.so", "libOpenSLES.so", "libOpenMAXAL.so", "libmediandk.so", "libcamera2ndk.so",
-                               "libneuralnetworks.so", "libnativewindow.so", "libbinder_ndk.so", "libamidi.so", "libicu.so", "libsync.so"};
+                               "libneuralnetworks.so", "libnativewindow.so", "libbinder_ndk.so", "libamidi.so", "libicu.so", "libsync.so",
+                               "libicuuc.so", "libicui18n.so"};
   if (!is_system_lib(n)) return 0;
   for (size_t i = 0; i < sizeof none / sizeof none[0]; i++) {
     if (!strcmp(n, none[i])) return ELF_SYSTEM_UNIMPLEMENTED;
@@ -1473,7 +1489,7 @@ static Module *load_in(uint64_t space, const char *path, const char *dir, const 
         goto dep_failed;
       }
       snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
-      // The APK's own copy of one nothing here implements goes ahead of stubs, as it does on a device.
+      // The APK's own copy of one that is not ELF_SYSTEM goes ahead of the shim, as it does on a device.
       if (system == ELF_SYSTEM || elf_loaded(dep) || (system && access(dep_path, F_OK))) continue;
       if (elf_load(dep_path, err, errlen)) continue;
     }

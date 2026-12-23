@@ -387,7 +387,7 @@ static void *open_library(const char *name, int flags, const ElfFile *file, cons
     packaged = !access(path, F_OK);
   }
   if (system && !packaged && (base == name || !strncmp(name, "/system/", 8) || !strncmp(name, "/apex/", 6))) {
-    if (system == ELF_SYSTEM) return &system_library;
+    if (system != ELF_SYSTEM_UNIMPLEMENTED) return &system_library;
     static _Atomic int said;
     if (atomic_fetch_add(&said, 1) < 20) fprintf(stderr, "[apksim] dlopen(\"%s\") fails: apksim has no implementation of it\n", name);
     return DL_FAIL("dlopen failed: library \"%s\" not found", name);
@@ -454,6 +454,12 @@ static void *symbol(void *handle, const char *name, const void *caller) {
   } else {
     if (handle && handle != &all_libraries) p = elf_find_in_group(handle, name);
     if (!p) p = elf_find_visible(elf_module_for(caller), name);
+#ifdef __APPLE__
+    // An app that carries an ICU asks that library for one version after another: the device's is not its answer.
+    if (!p && handle && handle != &all_libraries && icu_lookup(name) && !elf_group_needs(handle, ELF_SYSTEM_AFTER_APP)) {
+      return DL_FAIL("undefined symbol: %s", name);
+    }
+#endif
   }
   if (!p) p = bionic_lookup(name);
   if (!p) p = gles_symbol(name);

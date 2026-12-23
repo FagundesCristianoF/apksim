@@ -1965,6 +1965,8 @@ void *bionic_lookup(const char *name) {
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }
+  void *icu = icu_lookup(name);
+  if (icu) return icu;
   // Only what the census says is as Android's. Anything else macOS, the JVM or Robolectric's library has under this
   // name (sem_init, glGetString, ANativeWindow_fromSurface) is not bound: the import is a missing one.
   // From the system's own libraries, whatever else has one by that name (the JVM's and Robolectric's carry copies).
