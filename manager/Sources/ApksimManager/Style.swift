@@ -97,11 +97,12 @@ extension RunState {
     /// What the state column says next to the icon: a time, a place or a cause, and the state only while it is changing.
     func stateDetail(_ i: Instance) -> String {
         switch i.state {
-        case .running: Format.uptime(i.lastOpened)
+        case .running: i.stage?.title ?? Format.uptime(i.lastOpened)
         case .queued: queuePosition(i.id).map { "Thứ \($0) trong hàng" } ?? ""
-        case .starting, .stopping: i.state.title
+        case .starting: i.stage?.title ?? i.state.title
+        case .stopping: i.state.title
         case .failed: i.fault?.title ?? ""
-        case .stopped: i.blocked ? "Có proxy, chưa mở được" : Format.ago(i.lastOpened)
+        case .stopped: i.stage?.title ?? (i.blocked ? "Có proxy, chưa mở được" : Format.ago(i.lastOpened))
         }
     }
 
