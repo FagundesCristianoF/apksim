@@ -79,18 +79,19 @@ extern uintptr_t elf_arena_lo, elf_arena_hi;
 
 Module *elf_load(const char *path, char *err, size_t errlen);
 // For a class loader of the app's own making (space, not 0): its libraries are told apart by file, not by name alone.
-Module *elf_load_for(uint64_t space, const char *path, char *err, size_t errlen);
+// dir: the folder of that loader's libraries, or NULL when it is PATH's.
+Module *elf_load_for(uint64_t space, const char *path, const char *dir, char *err, size_t errlen);
 // android_dlopen_ext's: from the open descriptor fd, OFFSET into it, with PATH only its name (or from PATH: fd -1).
-// again: one more copy, though it is loaded already. loaded_only: RTLD_NOLOAD. dir: where its neighbours are when PATH
-// has no folder.
-typedef struct { int fd; int64_t offset; int again, loaded_only; const char *dir; } ElfFile;
-Module *elf_load_file(uint64_t space, const char *path, const ElfFile *from, char *err, size_t errlen);
+// again: one more copy, though it is loaded already. loaded_only: RTLD_NOLOAD.
+typedef struct { int fd; int64_t offset; int again, loaded_only; } ElfFile;
+Module *elf_load_file(uint64_t space, const char *path, const char *dir, const ElfFile *from, char *err, size_t errlen);
 void elf_set_search_dir(const char *dir);
 #ifdef __APPLE__
 void elf_set_move_shared_data(int on);  // --move-shared-data
 #endif
 Module *elf_modules(void);
 Module *elf_loaded(const char *basename);  // of the app's own libraries
+Module *elf_loaded_for(uint64_t space, const char *basename);  // of that class loader's
 Module *elf_module_for(const void *addr);
 int elf_in_runpath(const Module *m, const char *name, char *path, size_t len);  // whether m's DT_RUNPATH has it: PATH
 void *elf_find(Module *m, const char *name);

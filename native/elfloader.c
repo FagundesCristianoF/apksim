@@ -495,11 +495,45 @@ static int map_tp_page(Module *m, size_t page) {
   return mprotect((void *)m->tp, page, PROT_READ);
 }
 
-static void patch_thread_pointer(Module *m, uint8_t *start, size_t size) {
-  uint32_t *code = (uint32_t *)start;
-  size_t n = size / 4;
+// Whether the section that ADDR of the file is in holds data: an executable segment can have read-only data too, where a
+// word that reads as an instruction is not one (Superpack's table of instructions, which it writes into the libraries it
+// unpacks). An address in no section is code, as in a library without section headers, and one that a section of code has
+// too: the linker reads no section headers, so a library may have wrong ones. LO and HI: where the answer holds.
+static int in_data_section(const uint8_t *file, size_t file_size, uint64_t addr, uint64_t *lo, uint64_t *hi) {
+  uint64_t shoff = *(const uint64_t *)(file + 40);
+  int shnum = *(const uint16_t *)(file + 60);
+  uint64_t after = 0, before = UINT64_MAX;  // the sections of code around ADDR
+  int data = 0;
+  *lo = *hi = 0;
+  if (!shoff || *(const uint16_t *)(file + 58) != 64 || shoff > file_size || (uint64_t)shnum * 64 > file_size - shoff) return 0;
+  for (int i = 0; i < shnum; i++) {
+    const uint8_t *s = file + shoff + (uint64_t)i * 64;
+    uint64_t flags = *(const uint64_t *)(s + 8), from = *(const uint64_t *)(s + 16), size = *(const uint64_t *)(s + 32);
+    if (!(flags & 2 /* ALLOC */) || !size) continue;
+    int inside = addr >= from && addr - from < size;
+    if (flags & 4 /* EXECINSTR */) {
+      if (inside) return *lo = from, *hi = from + size, 0;
+      if (from > addr) before = from < before ? from : before;
+      else after = from + size > after ? from + size : after;
+    } else if (inside && !data) {
+      data = 1, *lo = from, *hi = from + size;
+    }
+  }
+  if (*lo < after) *lo = after;
+  if (*hi > before) *hi = before;
+  return data;
+}
+
+static void patch_thread_pointer(Module *m, const uint8_t *file, size_t file_size, const Phdr *p) {
+  uint32_t *code = (uint32_t *)(m->base + p->vaddr);
+  size_t n = p->filesz / 4;
+  uint64_t lo = 0, hi = 0;
+  int data = 0;
   for (size_t i = 0; i < n; i++) {
     if ((code[i] & 0xffffffe0) != 0xd53bd040) continue;
+    uint64_t at = p->vaddr + i * 4;
+    if (at < lo || at >= hi) data = in_data_section(file, file_size, at, &lo, &hi);
+    if (data) continue;
     int64_t pages = (int64_t)(m->tp >> 12) - (int64_t)((uintptr_t)&code[i] >> 12);
     code[i] = 0x90000000 | (uint32_t)(pages & 3) << 29 | (uint32_t)((pages >> 2) & 0x7ffff) << 5 | (code[i] & 0x1f);
   }
@@ -1051,15 +1085,23 @@ void elf_set_move_shared_data(int on) { move_shared_data = on; }
 
 void elf_set_search_dir(const char *dir) { strlcpy(search_dir, dir, sizeof search_dir); }
 
-Module *elf_loaded(const char *basename) { return loaded_in(0, basename); }
+// Under load_lock, as bionic's: a library another thread loads is found once it is relocated, or not at all.
+Module *elf_loaded_for(uint64_t space, const char *basename) {
+  pthread_mutex_lock(&load_lock);
+  Module *m = loaded_in(space, basename);
+  pthread_mutex_unlock(&load_lock);
+  return m;
+}
 
-static Module *load_in(uint64_t space, const char *path, const ElfFile *from, char *err, size_t errlen);
+Module *elf_loaded(const char *basename) { return elf_loaded_for(0, basename); }
 
-Module *elf_load(const char *path, char *err, size_t errlen) { return load_in(0, path, NULL, err, errlen); }
+static Module *load_in(uint64_t space, const char *path, const char *dir, const ElfFile *from, char *err, size_t errlen);
 
-Module *elf_load_for(uint64_t space, const char *path, char *err, size_t errlen) { return load_in(space, path, NULL, err, errlen); }
+Module *elf_load(const char *path, char *err, size_t errlen) { return load_in(0, path, NULL, NULL, err, errlen); }
 
-Module *elf_load_file(uint64_t space, const char *path, const ElfFile *from, char *err, size_t errlen) { return load_in(space, path, from, err, errlen); }
+Module *elf_load_for(uint64_t space, const char *path, const char *dir, char *err, size_t errlen) { return load_in(space, path, dir, NULL, err, errlen); }
+
+Module *elf_load_file(uint64_t space, const char *path, const char *dir, const ElfFile *from, char *err, size_t errlen) { return load_in(space, path, dir, from, err, errlen); }
 
 // A descriptor of the ELF file OFFSET into fd (an APK's entry), alone: a copy, as the host's pages may be larger than the
 // alignment it has there. -1 and errno.
@@ -1145,7 +1187,7 @@ static void free_module(Module *m) {
   free(m);
 }
 
-static Module *load_in(uint64_t space, const char *path, const ElfFile *from, char *err, size_t errlen) {
+static Module *load_in(uint64_t space, const char *path, const char *dir, const ElfFile *from, char *err, size_t errlen) {
   pthread_mutex_lock(&load_lock);
   Module *result = NULL;
   const char *base_name = strrchr(path, '/');
@@ -1265,8 +1307,8 @@ static Module *load_in(uint64_t space, const char *path, const ElfFile *from, ch
   Module *m = calloc(1, sizeof(Module));
   strlcpy(m->name, base_name, sizeof m->name);
   m->space = space;
-  // (A descriptor's PATH is no place its libraries are in either: they are the caller's.)
-  if (space) m->dir = (given || base_name == path) && from && from->dir ? strdup(from->dir) : strndup(path, base_name > path ? (size_t)(base_name - path - 1) : 0);
+  // (Not where a descriptor's PATH or its requester's DT_RUNPATH says it is: the loader's libraries are the requester's.)
+  if (space) m->dir = dir ? strdup(dir) : strndup(path, base_name > path ? (size_t)(base_name - path - 1) : 0);
   m->file_dev = (uint64_t)(offset ? named : st).st_dev;
   m->file_ino = (uint64_t)(offset ? named : st).st_ino;
   m->file_offset = offset;
@@ -1423,7 +1465,7 @@ static Module *load_in(uint64_t space, const char *path, const ElfFile *from, ch
         int in_runpath = elf_in_runpath(m, dep, dep_path, sizeof dep_path);
         if (!in_runpath) snprintf(dep_path, sizeof dep_path, "%s/%s", m->dir, dep);
         if (in_runpath || !access(dep_path, F_OK)) {
-          if (load_in(space, dep_path, NULL, err, errlen)) continue;
+          if (load_in(space, dep_path, m->dir, NULL, err, errlen)) continue;
           goto dep_failed;
         }
       } else if (system != ELF_SYSTEM && !elf_loaded(dep) && elf_in_runpath(m, dep, dep_path, sizeof dep_path)) {
@@ -1502,8 +1544,7 @@ static Module *load_in(uint64_t space, const char *path, const ElfFile *from, ch
       munmap(file, st.st_size);
       if (modules == m) {
         modules = m->next;
-        free(m->phdr_copy);
-        free(m);
+        free_module(m);
         release_range(base, total, page);
       }
       goto done;
@@ -1517,7 +1558,7 @@ static Module *load_in(uint64_t space, const char *path, const ElfFile *from, ch
     if (ph[i].flags & 1) {
       int prot = PROT_READ | PROT_EXEC;
 #ifdef __aarch64__
-      if (!m->raw) patch_thread_pointer(m, (uint8_t *)(base + ph[i].vaddr), ph[i].filesz);
+      if (!m->raw) patch_thread_pointer(m, file, st.st_size, &ph[i]);
 #endif
 #ifdef __APPLE__
       sys_icache_invalidate((void *)from, to - from);

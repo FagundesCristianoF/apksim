@@ -563,6 +563,20 @@ class NativeLoaderTest {
     assertEquals(42, RunpathFixture.answer())
   }
 
+  // Data that reads as instructions keeps its bytes, also in the segment of the code, whose stack guard still works.
+  @Test fun dataBetweenCodeIsLeftAlone() {
+    val words = (0..2).map { Integer.toHexString(CodeDataFixture.word(it)) }
+    assertEquals(listOf("d53bd040", "d53bd053", "d53b0020"), words)
+    assertEquals(63, CodeDataFixture.guarded(64))
+  }
+
+  // The linker reads no section headers, so a wrong one of data over the code does not make the code data. A Mac's own
+  // thread register holds a small number, not an address.
+  @Test fun codeUnderADataHeaderIsChanged() {
+    val pointer = CodeDataFixture.threadPointer()
+    assertTrue("0x${pointer.toString(16)}", pointer > 0xffffffffL)
+  }
+
   // android_dlopen_ext with a descriptor, a library inside another file and a second copy, and libdl's __loader_* names.
   @Test fun dlopenExtLoadsAsAsked() {
     val app = InstrumentationRegistry.getInstrumentation().targetContext
