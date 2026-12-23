@@ -1,6 +1,6 @@
 # The instance manager: a Mac app over apksim instance
 
-- PR: #6, #79 (the box about forcing a stop), #87 (narrow windows, that box's words)
+- PR: #6, #79 (the box about forcing a stop), #87 (narrow windows, that box's words), #89 (Delete in the search)
 - Why: up to 200 instances are made, opened, watched and closed from one window, in Vietnamese.
 - Behavior to keep:
   - The manager works only through `apksim instance`: quitting it leaves instances running, and opening it finds them.
@@ -14,6 +14,7 @@
     give way, and the window does not get a larger minimum.
   - At those widths a filter of usual length ("device: Galaxy S25") is whole in the search. More filters, or a longer
     one, scroll, and the newest keeps the button that removes it in sight, after the window gets narrower too.
+  - Delete in the empty search removes the filters one after another, at every width: the insertion point stays.
   - A change under `manager/` alone starts no `startup-gate`, and `manager.yml` tests it.
 - Touches:
   - Upstream files changed:
