@@ -159,5 +159,38 @@ out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/missing.p12")"
 check "a missing trust store adds no rule" "$out" "trust refused"
 out="$(APKSIM_BEAM_SANDBOX=1 trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/trust.p12")"
 check "a beamed app is not given the trust store" "$out" "trust refused"
+# A link an app could have planted (outside the home folder, or in STATE) that leads into a denied folder gives no access.
+ln -s "$HOME/.config/x/trust.p12" "$T/planted.p12"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$T/planted.p12")"
+check "a link outside the home folder into a denied one gives no access" "$out" "trust refused"
+ln -s "$HOME/.config/x/trust.p12" "$CO/work/planted.p12"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$CO/work/planted.p12")"
+check "a link in STATE into a denied folder gives no access" "$out" "trust refused"
+# A folder link as written outside the home folder (or inside STATE), leading into a denied folder: the path as written
+# must satisfy the same rule, so the file is refused though its resolved path lies under the home folder.
+ln -s "$HOME/.config/x" "$T/linkdir"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$T/linkdir/trust.p12")"
+check "a folder link outside the home folder into a denied one gives no access" "$out" "trust refused"
+ln -s "$HOME/.config/x" "$CO/work/linkdir"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$CO/work/linkdir/trust.p12")"
+check "a folder link in STATE into a denied folder gives no access" "$out" "trust refused"
+# The JVM opens the trust store by the path the rule names: a link inside a denied folder, or a linked folder, gives the
+# resolved path (a stand-in java records the options it is started with).
+cat > "$T/java" <<EOF
+#!/bin/sh
+printf '%s\n' "\$@" > "$T/jvm-args"
+EOF
+chmod +x "$T/java"
+ln -s "$HOME/.config/x/trust.p12" "$HOME/.config/x/alias.p12"
+ln -s "$HOME/.config" "$HOME/cfg"
+jvmargs() {
+  rm -f "$T/jvm-args"
+  APKSIM_STANDBY=0 APKSIM_JAVA="$T/java" "$CO/apksim" "$@" "$T/app.apk" >/dev/null 2>&1 || true
+  cat "$T/jvm-args" 2>/dev/null || true
+}
+out="$(jvmargs --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/alias.p12")"
+check "a link inside a denied folder: the JVM gets the resolved trust store" "$out" "-Djavax.net.ssl.trustStore=$HOME/.config/x/trust.p12"
+out="$(jvmargs --jvm -Djavax.net.ssl.trustStore="$HOME/cfg/x/trust.p12")"
+check "a linked folder: the JVM gets the resolved trust store" "$out" "-Djavax.net.ssl.trustStore=$HOME/.config/x/trust.p12"
 rm -f "$(dirname "$LINK")/apksim-0123456789ab"
 exit "$fails"

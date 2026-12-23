@@ -1419,6 +1419,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
   # prefixes, never over the rest.
   RH="$(cd "$HOME" && pwd -P)"; RR="$(cd "$ROOT" && pwd -P)"
   RT="$(cd "$TMP" && pwd -P)"
+  RST="$(mkdir -p "$STATE" && cd "$STATE" && pwd -P)"
   KEEP_OUT=""
   for P in "${RR%%/Caskroom/*}" /opt/homebrew /usr/local /Applications; do
     [[ -d "$P" && "$P" != "$RR" && "$P" != *[\"\\]* ]] && KEEP_OUT="$KEEP_OUT (subpath \"$(cd "$P" && pwd -P)\")"
@@ -1456,22 +1457,51 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
   # opens it from inside this sandbox, and a refusal makes it silently use its own certificates. Only that one file, the
   # last such option (the JDK's own rule), resolved through links; never a folder, nor a path with " or \ in it; NONE
   # and a missing file add nothing. Not in a beamed app's profile below.
-  TS_OPT=""
+  TS_OPT=""; TS_IDX=-1; TS_K=0
   for TS_ARG in "${EXTRA[@]+"${EXTRA[@]}"}"; do
-    case "$TS_ARG" in -Djavax.net.ssl.trustStore=*) TS_OPT="${TS_ARG#-Djavax.net.ssl.trustStore=}" ;; esac
+    case "$TS_ARG" in -Djavax.net.ssl.trustStore=*) TS_OPT="${TS_ARG#-Djavax.net.ssl.trustStore=}"; TS_IDX=$TS_K ;; esac
+    TS_K=$((TS_K + 1))
   done
-  if [[ -n "$TS_OPT" && "$TS_OPT" != NONE && "$TS_OPT" != *[\"\\]* && -z "${APKSIM_BEAM_SANDBOX:-}" ]]; then
-    [[ "$TS_OPT" == /* ]] || TS_OPT="$PWD/$TS_OPT"
-    TS_N=0
-    while [[ -L "$TS_OPT" ]] && ((TS_N < 40)); do
-      TS_LINK="$(readlink "$TS_OPT")"; [[ "$TS_LINK" == /* ]] || TS_LINK="$(dirname "$TS_OPT")/$TS_LINK"
-      TS_OPT="$TS_LINK"; TS_N=$((TS_N + 1))
+  # The real path the sandbox may let the app read, or nothing. Each hop (the named file, each link it leads through)
+  # lies in a folder under the real home folder, and so does the final file; none lies under a folder the profile lets
+  # the app write, where a link an app planted would lead this read to a file it names. Prints the path.
+  TS_WRITABLE=("$RST" "$RR/work")
+  for TS_W in "${BUNDLES:-}" "${COVERAGE_DIR:-}" "${RECORD_DIR:-}" "${REPLAY_OUT:-}" "${TEST_OUTPUTS:-}" \
+      "${NET_RECORD_FILE:-}" "${TRACE_FILE:-}" "${PROFILE_FILE:-}" "${PROFILE_STARTUP_FILE:-}" "${NET_FETCH_FILE:-}" \
+      "${NET_FETCH_FILE:+$NET_FETCH_FILE.secrets}"; do
+    if [[ -n "$TS_W" ]]; then TS_WRITABLE+=("$TS_W"); fi
+  done
+  trust_real() {
+    local p="$1" d b l w n=0
+    [[ "$p" == /* ]] || p="$PWD/$p"
+    while :; do
+      # The path as written must pass the same rule (a folder link outside the home folder, or in STATE, would
+      # otherwise lead into a denied folder unchecked); ".." is refused so that this textual check stays honest.
+      case "$p" in *"/../"*|*/..) return 1 ;; "$HOME"/*|"$RH"/*) ;; *) return 1 ;; esac
+      for w in ${TS_WRITABLE[@]+"${TS_WRITABLE[@]}"}; do
+        case "$p/" in "$w"/*) return 1 ;; esac
+      done
+      d="$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P)" || return 1
+      b="$(basename "$p")"
+      case "$d/$b/" in "$RH"/*) ;; *) return 1 ;; esac
+      for w in ${TS_WRITABLE[@]+"${TS_WRITABLE[@]}"}; do
+        case "$d/$b/" in "$w"/*) return 1 ;; esac
+      done
+      if [[ -L "$p" ]]; then
+        l="$(readlink "$p")"; [[ "$l" == /* ]] || l="$d/$l"
+        p="$l"; n=$((n + 1)); ((n < 40)) || return 1
+      else
+        [[ -f "$p" && -r "$p" ]] || return 1
+        printf '%s\n' "$d/$b"; return 0
+      fi
     done
-    if [[ -f "$TS_OPT" && -r "$TS_OPT" ]] && TS_DIR="$(cd -P "$(dirname "$TS_OPT")" 2>/dev/null && pwd -P)"; then
-      TS_REAL="$TS_DIR/$(basename "$TS_OPT")"
-      [[ "$TS_REAL" != *[\"\\]* ]] && PROFILE="$PROFILE
+  }
+  if [[ -n "$TS_OPT" && "$TS_OPT" != NONE && "$TS_OPT" != *[\"\\]* && -z "${APKSIM_BEAM_SANDBOX:-}" ]] \
+      && TS_REAL="$(trust_real "$TS_OPT")" && [[ "$TS_REAL" != *[\"\\]* ]]; then
+    PROFILE="$PROFILE
 (allow file-read* (literal \"$TS_REAL\"))"
-    fi
+    # The JVM opens the path it is given, which a link in a denied folder would not let it read: give it the real one.
+    EXTRA[TS_IDX]="-Djavax.net.ssl.trustStore=$TS_REAL"
   fi
   if [[ -n "${NO_NET:-}" ]]; then
     PROFILE="$PROFILE
