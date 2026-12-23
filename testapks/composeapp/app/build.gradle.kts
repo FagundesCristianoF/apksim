@@ -185,6 +185,7 @@ dependencies {
   androidTestImplementation(libs.mockito.android)
   // MockK: inline, object, static and constructor mocks, which on the JVM need Byte Buddy's agent (MockkTest).
   androidTestImplementation(libs.mockk.android)
+  androidTestImplementation(libs.okhttp.tls)  // a certificate for the tests' own TLS server
   // Conformance tests (docs/conformance.md): fragments and navigation as the libraries document them.
   implementation(libs.androidx.fragment.ktx)
   implementation(libs.androidx.lifecycle.process)
