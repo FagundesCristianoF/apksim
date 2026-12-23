@@ -41,7 +41,9 @@ final class Interface {
     var assigning: Assign?
     var renamingCategory: String?
     /// Asked about before they are deleted.
-    var deleting: Set<String> = []
+    var deleting: Question?
+    /// Asked about before a new backup takes the place of one they have.
+    var backingUp: Question?
     /// Asked about before its backup takes its place.
     var restoring: String?
 
@@ -58,6 +60,12 @@ final class Interface {
     func create(_ app: String) {
         dropped = app
         creating = true
+    }
+
+    /// Asks first when that loses a backup.
+    func backUp(_ ids: Set<String>, _ store: Store) {
+        let question = Question.backUp(ids, in: store.library.instances)
+        if question.backups.isEmpty { store.backUp(Set(question.going.map(\.id))) } else { backingUp = question }
     }
 
     func newCategory(_ store: Store) {
@@ -109,7 +117,7 @@ enum BatchAction: String, CaseIterable, Identifiable {
         case .category: "Đổi category"
         case .tag: "Thêm tag"
         case .clone: "Nhân bản (chưa hỗ trợ)"
-        case .snapshot: "Sao lưu máy ảo Android (thay bản sao lưu cũ)"
+        case .snapshot: "Sao lưu máy ảo Android"
         case .proxy: "Đổi proxy (chưa hỗ trợ)"
         case .delete: "Xóa instance"
         }
@@ -179,8 +187,8 @@ enum BatchAction: String, CaseIterable, Identifiable {
         case .serial: store.copySerials(ids)
         case .category: interface.assigning = .category
         case .tag: interface.assigning = .tag
-        case .delete: interface.deleting = ids
-        case .snapshot: store.backUp(ids)
+        case .delete: interface.deleting = .delete(ids, in: store.library.instances)
+        case .snapshot: interface.backUp(ids, store)
         case .clone, .proxy: break
         }
     }

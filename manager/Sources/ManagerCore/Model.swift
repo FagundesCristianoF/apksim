@@ -178,7 +178,7 @@ public enum RunState: String, Codable, CaseIterable, Sendable {
     public var isOpen: Bool { self != .failed && self != .stopped }
 }
 
-/// Why an instance is in `.failed`.
+/// Why an instance is in `.failed`, or why its Android emulator is open without the app.
 public struct Fault: Hashable, Sendable {
     public var title: String
     public var explanation: String
@@ -218,6 +218,22 @@ public struct Fault: Hashable, Sendable {
         var fault = Fault(title: "Máy ảo Android dừng vì lỗi", explanation: "Xem tab Log. \(saved)", detail: same.detail)
         fault.exitCode = exitCode
         return fault
+    }
+
+    /// Android is on and did not take the APK. What is in the way is its person's to uninstall: nothing does it for them.
+    public static func notInstalled(_ why: String?) -> Fault {
+        let again = "Gỡ app đó trong máy ảo (dữ liệu của nó sẽ mất), rồi dừng và mở lại máy này."
+        let said = why ?? ""
+        let explanation = if said.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+            "App đang có trong máy ảo được ký bằng khóa khác. \(again)"
+        } else if said.contains("INSTALL_FAILED_VERSION_DOWNGRADE") {
+            "App đang có trong máy ảo là bản mới hơn. \(again)"
+        } else if said.contains("INSTALL_FAILED_TEST_ONLY") {
+            "APK này là bản chỉ để thử (testOnly). Hãy thay bằng APK tạo bằng Build APK, rồi dừng và mở lại máy này."
+        } else {
+            "Máy ảo vẫn mở, app chưa được cài."
+        }
+        return Fault(title: "Android không cài app", explanation: explanation, detail: why)
     }
 
     /// The refusals apksim gives a name (`Unusable` in scripts/android_emulator.py); nil for one unknown here.
@@ -276,13 +292,14 @@ public struct Identity: Hashable, Codable, Sendable {
 
 /// What an Android emulator is doing when its app is not open yet, or while its device is copied.
 public enum Stage: String, Sendable {
-    case booting, installing, starting, unopened, backup, restore
+    case booting, installing, starting, refused, unopened, backup, restore
 
     public var title: String {
         switch self {
         case .booting: "Đang khởi động Android"
         case .installing: "Đang cài app"
         case .starting: "Đang mở app"
+        case .refused: "Android không cài app"
         case .unopened: "App tự dừng khi mở"
         case .backup: "Đang sao lưu"
         case .restore: "Đang khôi phục"
