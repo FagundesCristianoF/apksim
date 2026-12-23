@@ -221,6 +221,22 @@ static const char *futex(void) {
   return "ok";
 }
 
+// A deadline so far away that the shim reads its clock again on the way: the wait ends at the deadline, not at that look.
+// The shim compares whole seconds and looks again only when more than 5 are left, so less than 6 s from now may not do.
+static const char *futexFar(void) {
+  static _Atomic int alone;
+  struct timespec deadline, now;
+  clock_gettime(CLOCK_MONOTONIC, &deadline);
+  deadline.tv_sec += 7;
+  long r;
+  do r = RAW(__NR_futex, &alone, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, &deadline, 0, ~0u);
+  while (r == 0 || r == -EINTR);  // a wake-up nobody sent is allowed
+  CHECK(r == -ETIMEDOUT);
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  CHECK(now.tv_sec > deadline.tv_sec || (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec));
+  return "ok";
+}
+
 typedef struct { uint64_t ino; int64_t off; uint16_t reclen; uint8_t type; char name[]; } Dirent;
 static const char *files(const char *dir) {
   char path[600], buf[4096], folder[500];
@@ -452,6 +468,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_RawFixture_check(JNIEnv *en
   if (!strcmp(name, "registers")) r = registers();
   if (!strcmp(name, "threadSlot")) r = threadSlot();
   if (!strcmp(name, "futex")) r = futex();
+  if (!strcmp(name, "futexFar")) r = futexFar();
   if (!strcmp(name, "files")) r = files(dir);
   if (!strcmp(name, "kernel")) r = kernel();
   if (!strcmp(name, "fault")) r = fault(0);
