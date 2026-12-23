@@ -13,6 +13,9 @@ import java.nio.file.SecureDirectoryStream;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Set;
 import java.util.Comparator;
@@ -316,7 +319,8 @@ public final class SlotPack {
    * entry removed relative to its folder's handle (unlinkat, SecureDirectoryStream). The agent runs outside any
    * sandbox, and a process an APK left running may still write in what is deleted: by path, a folder swapped for a
    * link between the walk and a delete led that delete outside (a file of the visitor's). Now a swap can only make it
-   * delete the link. A link where the folder itself was is removed alone. Best effort, logged.
+   * delete the link. A link where the folder itself was is removed alone. A folder the app made read-only is made its
+   * owner's again, through its handle too. Best effort, logged.
    */
   static void deleteTree(Path dir) {
     try {
@@ -364,6 +368,7 @@ public final class SlotPack {
     for (int pass = 0; pass < 1000; pass++) {
       List<Path> names = new ArrayList<>();
       try (SecureDirectoryStream<Path> d = parent.newDirectoryStream(name, LinkOption.NOFOLLOW_LINKS)) {
+        own(d);
         for (Path n : d) {
           if (depth == 0 && keep.contains(n.getFileName().toString())) continue;
           names.add(n.getFileName());
@@ -386,6 +391,8 @@ public final class SlotPack {
             }
           } catch (java.nio.file.NoSuchFileException e) {
             // gone meanwhile
+          } catch (java.nio.file.AccessDeniedException e) {
+            throw e;  // names the folder that cannot be opened (mode 000)
           } catch (java.nio.file.FileSystemException e) {
             if (!at.isDirectory()) throw e;
             d.deleteFile(n);  // swapped for a link since it was looked at: the link goes
@@ -396,6 +403,13 @@ public final class SlotPack {
       }
     }
     throw new IOException("could not empty " + name);
+  }
+
+  /** Gives an open folder's rights back to its owner: without `w` nothing in it can be deleted, without `x` not even looked at. */
+  private static void own(SecureDirectoryStream<Path> dir) throws IOException {
+    PosixFileAttributeView view = dir.getFileAttributeView(PosixFileAttributeView.class);
+    java.util.Set<PosixFilePermission> rights = view.readAttributes().permissions();
+    if (rights.addAll(PosixFilePermissions.fromString("rwx------"))) view.setPermissions(rights);
   }
 
 }
