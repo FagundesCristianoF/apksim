@@ -1,12 +1,19 @@
 # The instance manager: a Mac app over apksim instance
 
-- PR: #6, #79 (the box about forcing a stop)
+- PR: #6, #79 (the box about forcing a stop), #87 (narrow windows, that box's words)
 - Why: up to 200 instances are made, opened, watched and closed from one window, in Vietnamese.
 - Behavior to keep:
   - The manager works only through `apksim instance`: quitting it leaves instances running, and opening it finds them.
   - Opening goes through a queue, with limits on how many start at once, run, and leave how much memory to the Mac.
   - "Buộc dừng" ends only the instances its box named that still have not stopped. One that gets stuck while a box is
     open is asked about after it.
+  - That box is in Vietnamese and calls instances by name, up to five for each reason and then a number. A name that
+    two instances have gets the end of the id. A reason it does not know is shown as it came, and one that differs only by
+    each instance's id is one reason, shown as the first one's.
+  - At every width the window allows (from 1100), the sidebar, the list and the details are whole: the bars of the list
+    give way, and the window does not get a larger minimum.
+  - At those widths a filter of usual length ("device: Galaxy S25") is whole in the search. More filters, or a longer
+    one, scroll, and the newest keeps the button that removes it in sight, after the window gets narrower too.
   - A change under `manager/` alone starts no `startup-gate`, and `manager.yml` tests it.
 - Touches:
   - Upstream files changed:

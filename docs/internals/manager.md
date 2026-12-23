@@ -51,9 +51,24 @@ PNGs of 1024, 128, 32 and 16 pixels to look at.
 - Command-Delete and Command-Period in a text field are the field's, not the selection's (`BatchAction.belongsToText`).
 - Cloning, assigning a proxy: shown off, marked as not supported. A backup is for Android emulators only.
 
-**Checking it.** `--demo` fills it with made-up instances and starts nothing (its preferences are separate).
-`--behind` opens it under every other window, `--keys PIPE` takes keys and dropped files (`drop PATH`) from a named pipe (`KeyDriver.swift`) and `--bench`
-prints the time of keystrokes and scroll steps, so that none of it takes the focus. `manager/scripts/measure-capacity.py`
+- **At every width the window allows (from 1100) the sidebar, the list and the details are whole.** The sidebar
+  (218) and the smallest details (380) leave the list's column 500 points there (measured on macOS 27.2), and the action
+  bar, its buttons at their closest, needs all 500: a button added to it needs another way to give way. When there is
+  no room, the filter menus become one ("Bộ lọc"), the action buttons stand closer, the counts below the list are
+  shorter, and a notice is said below the list, not beside the actions. The six menus are apart from a column of about
+  870, where the search keeps 300 beside them as it does at 1100 (`WithRoom`): at its own minimum of 220, from 798, it
+  had 38 points for a chip of 106. Beside chips the search keeps 80 points for typing, not 140 (`TokenField.typing`), so
+  at 1100 there are 170 for chips: "device: Galaxy S25" (146) is whole from 1100 up (measured to 1700 by 5 points
+  and back by 20). More chips, or a longer one, scroll, and the newest keeps its button in sight: that takes a `scrollTo` when the
+  width changes, because `defaultScrollAnchor`, with `.sizeChanges` too, stays where it was when the view gets narrower.
+  Look at a picture for this: `onGeometryChange` said the chip was in sight while it was drawn cut off. The bars keep
+  their heights, and all of it comes back with the width. Before, the column needed 833: `NavigationSplitView` does not
+  squeeze a column below its minimum but overflows, centred, so below about 1430 the sidebar and the details were cut
+  off at the window's edges.
+
+**Checking it.** `--demo` fills it with made-up instances and starts nothing (its preferences are separate); with
+`--stuck` they stop only by force. `--behind` opens it under every other window, `--keys PIPE` takes keys, dropped files
+(`drop PATH`) and window sizes (`size 1100x900`) from a named pipe (`KeyDriver.swift`) and `--bench` prints the time of keystrokes and scroll steps, so that none of it takes the focus. `manager/scripts/measure-capacity.py`
 measures memory, CPU and first frames of N instances. `.github/workflows/manager.yml` runs the tests and the build when
 `manager/`, `scripts/instance.py` or `scripts/apk_info.py` changes; ci.yml starts no Mac runner for it.
 
@@ -107,6 +122,11 @@ only the row (`kind`, `stage`, `refusal`, `windowed`, `backup`) and the refusals
   would not stop until it was asked about or stops, so one that gets stuck while a box is open is not ended by that box's
   button and is asked about in the next one (`Questions`), half a second after. Before, the button took all of `stuck`,
   and "Để chạy tiếp" forgot all of it. When everything asked about has changed meanwhile, `Question.confirm` says so.
+  `Question.why` is its text: each reason once, in Vietnamese, with the names it is about (five, then a number; the title
+  has how many in all). An error with each one's own path in it, a full disk say, is one reason: it is shown as the first
+  one's, and says so. Names need not be unique, so one that another instance also has gets the end of its id. It knows
+  the sentences of `instance.py`'s `stop` by their words, as they have no code and the apksim in use can be another
+  version; any other reason is shown as it came, without the id in front. A sentence changed there needs its case here.
 
 Measured on 23 December 2026, emulator 36.6.11, an M5 Ultra under load (40 to 75): Android up in 30 s, the test app open in
 27 to 34 s, a large app in 41 s; stop 4 to 6 s; a backup of 2.9 GB 0.2 s; two open at once, and one went on when the other stopped.
