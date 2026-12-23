@@ -1455,6 +1455,27 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     PROFILE="$PROFILE
 (allow file-read* (literal \"$CONTROL_TOKEN_FILE\"))"
   fi
+  # The trust store a --jvm -Djavax.net.ssl.trustStore names (a debugging proxy's CA, often kept in ~/.config): the JDK
+  # opens it from inside this sandbox, and a refusal makes it silently use its own certificates. Only that one file, the
+  # last such option (the JDK's own rule), resolved through links; never a folder, nor a path with " or \ in it; NONE
+  # and a missing file add nothing. Not in a beamed app's profile below.
+  TS_OPT=""
+  for TS_ARG in "${EXTRA[@]+"${EXTRA[@]}"}"; do
+    case "$TS_ARG" in -Djavax.net.ssl.trustStore=*) TS_OPT="${TS_ARG#-Djavax.net.ssl.trustStore=}" ;; esac
+  done
+  if [[ -n "$TS_OPT" && "$TS_OPT" != NONE && "$TS_OPT" != *[\"\\]* && -z "${APKSIM_BEAM_SANDBOX:-}" ]]; then
+    [[ "$TS_OPT" == /* ]] || TS_OPT="$PWD/$TS_OPT"
+    TS_N=0
+    while [[ -L "$TS_OPT" ]] && ((TS_N < 40)); do
+      TS_LINK="$(readlink "$TS_OPT")"; [[ "$TS_LINK" == /* ]] || TS_LINK="$(dirname "$TS_OPT")/$TS_LINK"
+      TS_OPT="$TS_LINK"; TS_N=$((TS_N + 1))
+    done
+    if [[ -f "$TS_OPT" && -r "$TS_OPT" ]] && TS_DIR="$(cd -P "$(dirname "$TS_OPT")" 2>/dev/null && pwd -P)"; then
+      TS_REAL="$TS_DIR/$(basename "$TS_OPT")"
+      [[ "$TS_REAL" != *[\"\\]* ]] && PROFILE="$PROFILE
+(allow file-read* (literal \"$TS_REAL\"))"
+    fi
+  fi
   if [[ -n "${NO_NET:-}" ]]; then
     PROFILE="$PROFILE
 (deny network-outbound (remote ip))

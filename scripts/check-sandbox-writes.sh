@@ -129,5 +129,35 @@ for O in "--bundles D" "--coverage D" "--record-dir D" "--replay-out D" "--test-
   check "${O%% [DF]} through a link is written, nothing beside it" "$out" "wrote
 other refused"
 done
+# The trust store a --jvm -Djavax.net.ssl.trustStore names (a debugging proxy's CA, often in ~/.config): that file is
+# readable, nothing beside it; a folder opens nothing; the last such option wins; a link is followed; NONE and a missing
+# file add nothing; and a beamed app gets none of it.
+mkdir -p "$HOME/.config/x/dir" "$HOME/.config/x/sub"
+echo trust > "$HOME/.config/x/trust.p12"; echo other > "$HOME/.config/x/other.p12"; echo inside > "$HOME/.config/x/dir/inside"
+ln -s "$HOME/.config/x/trust.p12" "$HOME/link.p12"
+trustrun() {  # the options given, then the probes: the trust store (named), a sibling, a file in a folder named
+  local opts=("$@") out
+  out="$(APKSIM_STANDBY=0 APKSIM_SANDBOX_TEST="if ( cat \"$HOME/.config/x/trust.p12\" >/dev/null ) 2>/dev/null; then echo trust read; else echo trust refused; fi
+    if ( cat \"$HOME/.config/x/other.p12\" >/dev/null ) 2>/dev/null; then echo other read; else echo other refused; fi
+    if ( cat \"$HOME/.config/x/dir/inside\" >/dev/null ) 2>/dev/null; then echo dir read; else echo dir refused; fi" \
+    "$CO/apksim" "${opts[@]}" "$T/app.apk" 2>&1 || true)"
+  printf '%s\n' "$out"
+}
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/trust.p12")"
+check "a trust store named by --jvm is readable" "$out" "trust read"
+check "a sibling of the trust store is not" "$out" "other refused"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/dir")"
+check "a folder named as the trust store opens nothing in it" "$out" "dir refused"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/trust.p12" --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/other.p12")"
+check "the last trust store option wins: its file is readable" "$out" "other read"
+check "the last trust store option wins: the earlier one is not" "$out" "trust refused"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/link.p12")"
+check "a link to the trust store is followed to its target" "$out" "trust read"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore=NONE)"
+check "a trust store of NONE adds no rule" "$out" "trust refused"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/missing.p12")"
+check "a missing trust store adds no rule" "$out" "trust refused"
+out="$(APKSIM_BEAM_SANDBOX=1 trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/trust.p12")"
+check "a beamed app is not given the trust store" "$out" "trust refused"
 rm -f "$(dirname "$LINK")/apksim-0123456789ab"
 exit "$fails"

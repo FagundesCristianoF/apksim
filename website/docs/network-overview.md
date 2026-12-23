@@ -31,6 +31,8 @@ its network, so the app's network callbacks fire as on a device. `network offlin
 conditions while the app runs (also from the Features > Network menu, `adb shell apksim network ...` or a test's shell
 command).
 
+To watch the app's HTTPS traffic in a debugging proxy such as Charles or mitmproxy, point the JVM at the proxy and give it the proxy's certificate authority: `apksim --jvm -Dhttps.proxyHost=127.0.0.1 --jvm -Dhttps.proxyPort=8888 --jvm -Djavax.net.ssl.trustStore=/path/to/proxy-trust.p12 --jvm -Djavax.net.ssl.trustStorePassword=PASSWORD app.apk` (add the `http.proxy...` pair for plain HTTP). The sandbox lets the launch read that one trust store file and nothing beside it, even when it sits in `~/.config`. Without it the JDK quietly falls back to its own certificates, and every connection through the proxy fails with a certificate error.
+
 Recorded and replayed: OkHttp 3-5 and everything on it (Retrofit, Ktor's OkHttp engine, Coil), `HttpURLConnection`,
 Ktor's Android engine and Volley, including requests through the app's own proxy. Recorded but not replayed:
 WebSockets (the upgrade and each message) and HTTP/2-only clients such as gRPC on OkHttp. Not recorded: Cronet's native stack and Ktor CIO, which bring their own TLS and sockets
