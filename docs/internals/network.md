@@ -187,6 +187,15 @@ replay connections, replaces the HAR with an in-memory recording, returns to liv
 cached DNS placeholders. Capture stays off unless the recorder or inspector needs it. A session
 restarted later keeps recorded networking only for `replayNetwork=recorded`.
 
+**A debugging proxy (HTTPS).** `--jvm -Dhttps.proxyHost/-Dhttps.proxyPort` (and `http.`) send the JDK's connections
+through Charles or mitmproxy; `--jvm -Djavax.net.ssl.trustStore=FILE` with `trustStorePassword` gives them the proxy's
+CA. The ordinary macOS profile denies `~/.config` and the other folders, and the JDK does not fail on an unreadable
+trust store: it logs "Inaccessible trust store" (visible with `-Djavax.net.debug=ssl`) and uses its own cacerts, so
+every TLS connection fails. The launcher therefore allows read of that one file: the last such option, resolved through
+links; never a folder, a path with `"` or `\`, `NONE` or a missing file; not in a beamed app's profile.
+`scripts/check-sandbox-writes.sh` checks it. A warm standby is not used for such a launch (the option is not one a
+standby takes), so its profile is never stale. Not done: the proxy for WebKit pages (webview.md).
+
 ## The page proxy
 `net/PageProxy` is the way a WebView's pages reach the network (issue 916), started by the first one that needs it: webview.md "The network" has
 what WebKit is told, and what of it goes round the proxy. WebKit loads pages in processes of its own, outside this JVM and its
