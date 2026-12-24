@@ -1419,7 +1419,6 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
   # prefixes, never over the rest.
   RH="$(cd "$HOME" && pwd -P)"; RR="$(cd "$ROOT" && pwd -P)"
   RT="$(cd "$TMP" && pwd -P)"
-  RST="$(mkdir -p "$STATE" && cd "$STATE" && pwd -P)"
   KEEP_OUT=""
   for P in "${RR%%/Caskroom/*}" /opt/homebrew /usr/local /Applications; do
     [[ -d "$P" && "$P" != "$RR" && "$P" != *[\"\\]* ]] && KEEP_OUT="$KEEP_OUT (subpath \"$(cd "$P" && pwd -P)\")"
@@ -1455,53 +1454,84 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
   fi
   # The trust store a --jvm -Djavax.net.ssl.trustStore names (a debugging proxy's CA, often kept in ~/.config): the JDK
   # opens it from inside this sandbox, and a refusal makes it silently use its own certificates. Only that one file, the
-  # last such option (the JDK's own rule), resolved through links; never a folder, nor a path with " or \ in it; NONE
-  # and a missing file add nothing. Not in a beamed app's profile below.
+  # last such option (the JDK's own rule); NONE, a folder and a missing file add nothing, and a path with " or \ is
+  # refused. trust_real walks it one link at a time to the real file. The JVM gets that real path, which grants nothing
+  # by itself; the read rule for it is added only when no link on the way is one the app could have changed. Not in a
+  # beamed app's profile below, which gets none of this.
   TS_OPT=""; TS_IDX=-1; TS_K=0
   for TS_ARG in "${EXTRA[@]+"${EXTRA[@]}"}"; do
     case "$TS_ARG" in -Djavax.net.ssl.trustStore=*) TS_OPT="${TS_ARG#-Djavax.net.ssl.trustStore=}"; TS_IDX=$TS_K ;; esac
     TS_K=$((TS_K + 1))
   done
-  # The real path the sandbox may let the app read, or nothing. Each hop (the named file, each link it leads through)
-  # lies in a folder under the real home folder, and so does the final file; none lies under a folder the profile lets
-  # the app write, where a link an app planted would lead this read to a file it names. Prints the path.
-  TS_WRITABLE=("$RST" "$RR/work")
-  for TS_W in "${BUNDLES:-}" "${COVERAGE_DIR:-}" "${RECORD_DIR:-}" "${REPLAY_OUT:-}" "${TEST_OUTPUTS:-}" \
-      "${NET_RECORD_FILE:-}" "${TRACE_FILE:-}" "${PROFILE_FILE:-}" "${PROFILE_STARTUP_FILE:-}" "${NET_FETCH_FILE:-}" \
-      "${NET_FETCH_FILE:+$NET_FETCH_FILE.secrets}"; do
-    if [[ -n "$TS_W" ]]; then TS_WRITABLE+=("$TS_W"); fi
-  done
+  TS_REAL=""; TS_RULE=0
+  # ts_writable PATH: 0 when PATH lies in a folder the profile lets the app write (TS_WRITABLE, set below).
+  ts_writable() {
+    local i
+    for ((i = 0; i < ${#TS_WRITABLE[@]}; i++)); do
+      case "$1/" in "${TS_WRITABLE[i]}"/*) return 0 ;; esac
+    done
+    return 1
+  }
+  # trust_real PATH: sets TS_REAL (the file's real path) and TS_RULE (1 when a read rule may be added); returns 1 when
+  # PATH is no readable regular file. d is the real folder reached so far (it holds no link) and rest the components
+  # still to walk; a link's target goes in front of rest, and an absolute target starts again at /. A link is untrusted
+  # when the app could have changed it: it lies in a folder the app may write, or outside the home folder under a folder
+  # other than / (system links such as /var sit in /, which no user can write).
   trust_real() {
-    local p="$1" d b l w n=0
+    local p="$1" d="/" rest c q l n=0 untrusted=0
     [[ "$p" == /* ]] || p="$PWD/$p"
-    while :; do
-      # The path as written must pass the same rule (a folder link outside the home folder, or in STATE, would
-      # otherwise lead into a denied folder unchecked); ".." is refused so that this textual check stays honest.
-      case "$p" in *"/../"*|*/..) return 1 ;; "$HOME"/*|"$RH"/*) ;; *) return 1 ;; esac
-      for w in ${TS_WRITABLE[@]+"${TS_WRITABLE[@]}"}; do
-        case "$p/" in "$w"/*) return 1 ;; esac
-      done
-      d="$(cd -P "$(dirname "$p")" 2>/dev/null && pwd -P)" || return 1
-      b="$(basename "$p")"
-      case "$d/$b/" in "$RH"/*) ;; *) return 1 ;; esac
-      for w in ${TS_WRITABLE[@]+"${TS_WRITABLE[@]}"}; do
-        case "$d/$b/" in "$w"/*) return 1 ;; esac
-      done
-      if [[ -L "$p" ]]; then
-        l="$(readlink "$p")"; [[ "$l" == /* ]] || l="$d/$l"
-        p="$l"; n=$((n + 1)); ((n < 40)) || return 1
+    case "$p" in "$HOME"/*) p="$RH/${p#"$HOME"/}" ;; esac
+    rest="${p#/}"
+    while [[ -n "$rest" ]]; do
+      case "$rest" in */*) c="${rest%%/*}"; rest="${rest#*/}" ;; *) c="$rest"; rest="" ;; esac
+      case "$c" in ""|.) continue ;; esac
+      if [[ "$c" == .. ]]; then
+        [[ -d "$d" ]] || return 1
+        d="${d%/*}"; [[ -n "$d" ]] || d=/
+        continue
+      fi
+      if [[ "$d" == / ]]; then q="/$c"; else q="$d/$c"; fi
+      if [[ -L "$q" ]]; then
+        l="$(readlink "$q")" || return 1
+        n=$((n + 1)); ((n <= 40)) || return 1
+        ts_writable "$q" && untrusted=1
+        case "$q" in "$RH"/*) ;; *) [[ "$d" == / ]] || untrusted=1 ;; esac
+        case "$l" in "$HOME"/*) l="$RH/${l#"$HOME"/}" ;; esac
+        if [[ "$l" == /* ]]; then d=/; rest="${l#/}${rest:+/$rest}"; else rest="$l${rest:+/$rest}"; fi
       else
-        [[ -f "$p" && -r "$p" ]] || return 1
-        printf '%s\n' "$d/$b"; return 0
+        d="$q"
       fi
     done
+    [[ -f "$d" && -r "$d" ]] || return 1
+    TS_REAL="$d"; TS_RULE=0
+    if [[ "$untrusted" == 0 && "$d" == "$RH"/* ]] && ! ts_writable "$d"; then TS_RULE=1; fi
+    return 0
   }
-  if [[ -n "$TS_OPT" && "$TS_OPT" != NONE && "$TS_OPT" != *[\"\\]* && -z "${APKSIM_BEAM_SANDBOX:-}" ]] \
-      && TS_REAL="$(trust_real "$TS_OPT")" && [[ "$TS_REAL" != *[\"\\]* ]]; then
-    PROFILE="$PROFILE
+  if [[ -n "$TS_OPT" && "$TS_OPT" != NONE && -z "${APKSIM_BEAM_SANDBOX:-}" ]]; then
+    # The folders the profile lets the app write: STATE, a checkout's work/, and the options' own folders and files.
+    RST="$(mkdir -p "$STATE" && cd "$STATE" && pwd -P)"
+    TS_WRITABLE=("$RST" "$RR/work")
+    for TS_W in "${BUNDLES:-}" "${COVERAGE_DIR:-}" "${RECORD_DIR:-}" "${REPLAY_OUT:-}" "${TEST_OUTPUTS:-}" \
+        "${NET_RECORD_FILE:-}" "${TRACE_FILE:-}" "${PROFILE_FILE:-}" "${PROFILE_STARTUP_FILE:-}" "${NET_FETCH_FILE:-}" \
+        "${NET_FETCH_FILE:+$NET_FETCH_FILE.secrets}"; do
+      if [[ -n "$TS_W" ]]; then TS_WRITABLE+=("$TS_W"); fi
+    done
+    if [[ "$TS_OPT" == *[\"\\]* ]]; then
+      echo "[apksim] trust store $TS_OPT has a quote or backslash: no read rule for it (if the file is in a folder the sandbox denies, the JVM uses its own certificates)" >&2
+    elif ! trust_real "$TS_OPT"; then
+      echo "[apksim] trust store $TS_OPT is not a readable file: the JVM uses its own certificates" >&2
+    elif [[ "$TS_REAL" == *[\"\\]* ]]; then
+      echo "[apksim] trust store $TS_OPT resolves to a path with a quote or backslash: no read rule for it (if the file is in a folder the sandbox denies, the JVM uses its own certificates)" >&2
+    else
+      # The JVM opens the path it is given, which a link in a denied folder would not let it read: give it the real one.
+      EXTRA[TS_IDX]="-Djavax.net.ssl.trustStore=$TS_REAL"
+      if [[ "$TS_RULE" == 1 ]]; then
+        PROFILE="$PROFILE
 (allow file-read* (literal \"$TS_REAL\"))"
-    # The JVM opens the path it is given, which a link in a denied folder would not let it read: give it the real one.
-    EXTRA[TS_IDX]="-Djavax.net.ssl.trustStore=$TS_REAL"
+      elif [[ "$TS_REAL" == "$RH"/* ]]; then
+        echo "[apksim] trust store $TS_OPT gets no read rule (a link on its way could be changed by the app, or it lies in a folder the app may write): if it is in a folder the sandbox denies, the JVM uses its own certificates" >&2
+      fi
+    fi
   fi
   if [[ -n "${NO_NET:-}" ]]; then
     PROFILE="$PROFILE

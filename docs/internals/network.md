@@ -193,12 +193,15 @@ through Charles or mitmproxy. Only the `--jvm` form is honoured (not `JAVA_TOOL_
 the JDK's `lib/security/cacerts` with the proxy's CA imported, not the CA alone. The ordinary macOS profile denies
 `~/.config` and the other folders, and the JDK does not fail on an unreadable trust store: it logs "Inaccessible trust
 store" (visible with `-Djavax.net.debug=ssl`) and uses its own cacerts, so every TLS connection fails. The launcher
-therefore allows read of that one file when it lies under the home folder: the last such option, resolved through
-links, and the JVM is given the resolved path. Each hop's folder and the final file must be under the home folder and
-under no folder the profile lets the app write (STATE, a checkout's work/, the output options), so a link an app planted
-there gets nothing. Never a folder, a path with `"` or `\`, `NONE` or a missing file; not in a beamed app's profile.
-Files outside the home folder are readable already and get no rule. `scripts/check-sandbox-writes.sh` checks it. A warm standby is not used for such a launch (the option is not one a
-standby takes), so its profile is never stale. Not done: the proxy for WebKit pages (webview.md).
+therefore allows read of that one file (the last such option) and gives the JVM its real path. It walks the path one
+component at a time, following each link to the file it leads to. The read rule is added only when the real file lies
+under the home folder and outside the folders the profile lets the app write (STATE, a checkout's work/, the output
+options), and no link on the way lies in such a folder or outside the home folder (system links such as `/var` sit in
+`/` and are trusted), so a link an app planted there gets nothing. A file outside the home folder is readable already
+and gets no rule. A refused or missing trust store, or one with a `"` or `\`, prints one line on stderr; `NONE` prints
+nothing. Never a folder; not in a beamed app's profile. `scripts/check-sandbox-writes.sh` checks it. A warm standby is
+not used for such a launch (the option is not one a standby takes), so its profile is never stale. Not done: the proxy
+for WebKit pages (webview.md).
 
 ## The page proxy
 `net/PageProxy` is the way a WebView's pages reach the network (issue 916), started by the first one that needs it: webview.md "The network" has

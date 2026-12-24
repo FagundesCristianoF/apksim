@@ -192,5 +192,48 @@ out="$(jvmargs --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/alias.p12")"
 check "a link inside a denied folder: the JVM gets the resolved trust store" "$out" "-Djavax.net.ssl.trustStore=$HOME/.config/x/trust.p12"
 out="$(jvmargs --jvm -Djavax.net.ssl.trustStore="$HOME/cfg/x/trust.p12")"
 check "a linked folder: the JVM gets the resolved trust store" "$out" "-Djavax.net.ssl.trustStore=$HOME/.config/x/trust.p12"
+# The trust store is walked one component at a time: a relative link with "..", a link in a denied folder to a file
+# outside the home folder, and links an app could have changed (a folder link into a folder it may write, which leads
+# back into a denied folder) are followed to the real file. A read rule only when no such link was on the way.
+mkdir -p "$HOME/lk/sub"; ln -s ../../.config/x/trust.p12 "$HOME/lk/sub/trust.p12"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/lk/sub/trust.p12")"
+check "a relative link with .. to a trust store in a denied folder is readable" "$out" "trust read"
+out="$(jvmargs --jvm -Djavax.net.ssl.trustStore="$HOME/lk/sub/trust.p12")"
+check "a relative link with ..: the JVM gets the resolved trust store" "$out" "-Djavax.net.ssl.trustStore=$HOME/.config/x/trust.p12"
+mkdir -p "$T/outside"; echo trust > "$T/outside/trust.p12"; ln -s "$T/outside/trust.p12" "$HOME/.config/x/out.p12"
+out="$(jvmargs --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/out.p12")"
+check "a link in a denied folder to a file outside the home folder: the JVM gets the resolved path" "$out" "-Djavax.net.ssl.trustStore=$T/outside/trust.p12"
+mkdir -p "$T/shared"; ln -s "$HOME/.config/x" "$T/shared/certs"; ln -s "$T/shared/certs" "$HOME/certs"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/certs/trust.p12")"
+check "a folder link in the home folder to a folder the app may write that links into a denied one: trust refused" "$out" "trust refused"
+mkdir -p "$T/shared2"; ln -s "$HOME/.config/x/trust.p12" "$T/shared2/trust.p12"; ln -s "$T/shared2" "$HOME/certs2"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/certs2/trust.p12")"
+check "a folder link in the home folder to an app-writable folder holding a link into a denied one: trust refused" "$out" "trust refused"
+# One stderr line when a named trust store gets no read rule (refused or missing, or a quote or backslash); none for NONE,
+# an accepted one, or a file outside the home folder; none for a beamed app.
+errlines() {  # the launcher's stderr lines about a trust store, for the options given (nothing runs), as a count
+  local err
+  err="$(APKSIM_STANDBY=0 APKSIM_SANDBOX_TEST=":" "$CO/apksim" "$@" "$T/app.apk" 2>&1 >/dev/null | grep 'trust store' || true)"
+  if [[ -z "$err" ]]; then echo 0; else printf '%s\n' "$err" | wc -l | tr -d ' '; fi
+}
+check_eq() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: wanted '$3', got '$2'"; fails=1; fi; }
+check_eq "a refused trust store (a folder link into a denied one) prints one line" \
+  "$(errlines --jvm -Djavax.net.ssl.trustStore="$HOME/certs/trust.p12")" 1
+check_eq "a missing trust store prints one line" \
+  "$(errlines --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/missing.p12")" 1
+check_eq "a trust store with a quote prints one line" \
+  "$(errlines --jvm -Djavax.net.ssl.trustStore="$HOME/q\"x.p12")" 1
+check_eq "NONE prints nothing" \
+  "$(errlines --jvm -Djavax.net.ssl.trustStore=NONE)" 0
+check_eq "an accepted trust store prints nothing" \
+  "$(errlines --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/trust.p12")" 0
+check_eq "a file outside the home folder prints nothing" \
+  "$(errlines --jvm -Djavax.net.ssl.trustStore="$T/outside/trust.p12")" 0
+check_eq "a beamed app prints nothing about its trust store" \
+  "$(APKSIM_BEAM_SANDBOX=1 errlines --jvm -Djavax.net.ssl.trustStore="$HOME/certs/trust.p12")" 0
+# A folder with a space and a star in its name is walked as it is (no glob, no word splitting).
+mkdir -p "$HOME/a b*"; ln -s ../.config/x/trust.p12 "$HOME/a b*/trust store.p12"
+out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/a b*/trust store.p12")"
+check "a trust store in a folder with a space and a star is readable through its link" "$out" "trust read"
 rm -f "$(dirname "$LINK")/apksim-0123456789ab"
 exit "$fails"
