@@ -8,11 +8,22 @@ import UniformTypeIdentifiers
 @MainActor @Observable
 final class Interface {
     enum ViewMode: String { case table, grid }
-    enum Assign: String, Identifiable {
-        case category, tag
+    /// Giving instances a category or tags. They are those it was opened for: the selection may move under the sheet, as it
+    /// does when apps that were being added are there.
+    struct Assign: Identifiable {
+        let key: Key
+        let ids: Set<String>
 
-        var id: String { rawValue }
-        var key: Key { Key(rawValue: rawValue)! }
+        var id: Key { key }
+
+        /// Those of them that are still there.
+        @MainActor func left(_ store: Store) -> Set<String> { ids.filter { store.byID[$0]?.broken == false } }
+
+        @MainActor func apply(_ values: [String], _ store: Store) {
+            let ids = left(store)
+            guard !ids.isEmpty, let first = values.first else { return }
+            if key == .category { store.setCategory(ids, first == Catalog.none ? nil : first) } else { store.addTags(ids, values) }
+        }
     }
     enum DetailTab: String, CaseIterable {
         case overview, device, proxy, snapshots, log
@@ -38,9 +49,10 @@ final class Interface {
 
     var showsPalette = false
     var creating = false
-    /// The app the form for new instances opens with.
-    var dropped: String?
-    var namingFilter = false
+    /// The files the form for new instances opens with.
+    var dropped: [URL] = []
+    /// The filter that is being given a name to save it under, as it was when that was asked for.
+    var naming: Query?
     var assigning: Assign?
     var renamingCategory: String?
     /// Asked about before they are deleted.
@@ -53,8 +65,12 @@ final class Interface {
     var forcing: Question?
     /// What did not work, until it has been read.
     var telling: Failure?
+    /// Asked whether to quit while apps are still being added (`Leaving`).
+    var isLeaving = false
     /// A box of these is open, so another one waits.
-    var isAsking: Bool { namingFilter || deleting != nil || backingUp != nil || restoring != nil || forcing != nil || telling != nil }
+    var isAsking: Bool {
+        naming != nil || deleting != nil || backingUp != nil || restoring != nil || forcing != nil || telling != nil || isLeaving
+    }
 
     /// The table or the grid that is shown.
     @ObservationIgnored weak var list: NSView?
@@ -97,8 +113,8 @@ final class Interface {
         list?.window?.makeFirstResponder(list)
     }
 
-    func create(_ app: String) {
-        dropped = app
+    func create(from files: [URL]) {
+        dropped = files
         creating = true
     }
 
@@ -125,7 +141,7 @@ final class Interface {
         panel.showsHiddenFiles = true
         guard panel.runModal() == .OK, let path = panel.url?.path else { return }
         guard Launcher.isUsable(path) else {
-            store.say("Không chạy được \(path)")
+            store.tell(Failure(title: "Không dùng được lệnh này", why: "Không chạy được \(path)."))
             return
         }
         defaults.set(path, forKey: "launcher")
@@ -133,13 +149,14 @@ final class Interface {
         if store.backend == nil { store.connect(ApksimBackend(launcher: path)) } else { store.say("Mở lại app quản lý để dùng \(path)") }
     }
 
-    /// The APK, set of splits or folder of APKs somebody picks, or nil.
-    static func chooseAPK() -> String? {
+    /// The APKs, sets of splits and folders of APKs somebody picks.
+    static func chooseApps() -> [URL] {
         let panel = NSOpenPanel()
         panel.message = "Chọn file APK, XAPK, APKS, APKM, hoặc thư mục chứa bộ APK chia nhỏ"
         panel.canChooseDirectories = true
-        panel.allowedContentTypes = AppFile.extensions.compactMap { UTType(filenameExtension: $0) }
-        return panel.runModal() == .OK ? panel.url?.path : nil
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = AppFiles.extensions.compactMap { UTType(filenameExtension: $0) }
+        return panel.runModal() == .OK ? panel.urls : []
     }
 }
 

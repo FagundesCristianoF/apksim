@@ -10,36 +10,27 @@ struct Questions: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .alert("Lưu bộ lọc", isPresented: $interface.namingFilter) {
+            .alert("Lưu bộ lọc", isPresented: isThere($interface.naming), presenting: interface.naming) { query in
                 TextField("Tên", text: $filterName)
-                Button("Lưu") { if !filterName.isEmpty { store.saveFilter(named: filterName) } }
+                Button("Lưu") { if !filterName.isEmpty { store.saveFilter(query, named: filterName) } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(filterName.isEmpty)
                 Button("Hủy", role: .cancel) {}
             }
-            .onChange(of: interface.namingFilter) { filterName = "" }
-            .alert(interface.deleting?.title ?? "",
-                   isPresented: Binding { interface.deleting != nil } set: { if !$0 { interface.deleting = nil } },
-                   presenting: interface.deleting) { question in
+            .onChange(of: interface.naming) { filterName = "" }
+            .box($interface.deleting, \.title) { question in
                 Button("Xóa", role: .destructive) { confirm(question, question.toDelete, "Không xóa được", store.delete) }
                 Button("Hủy", role: .cancel) {}
             } message: { question in
-                let saved = question.backups.count
-                Text((question.going.count > 1 ? question.names + "\n\n" : "") + "Danh tính và toàn bộ dữ liệu app trong instance bị xóa hẳn, không hoàn tác được."
-                    + (saved == 0 ? "" : question.going.count == 1 ? " Bản sao lưu của nó cũng bị xóa." : " Bản sao lưu của \(saved) máy ảo Android trong số đó cũng bị xóa.")
-                    + (question.left > 0 ? " \(question.left) instance đang mở hoặc không đọc được sẽ giữ nguyên." : ""))
+                Text(lost(question))
             }
-            .alert(interface.backingUp?.title ?? "",
-                   isPresented: Binding { interface.backingUp != nil } set: { if !$0 { interface.backingUp = nil } },
-                   presenting: interface.backingUp) { question in
+            .box($interface.backingUp, \.title) { question in
                 Button("Sao lưu", role: .destructive) { confirm(question, question.toBackUp, "Không sao lưu được", store.backUp) }
                 Button("Hủy", role: .cancel) {}
             } message: { question in
                 Text(Format.replaced(question))
             }
-            .alert(interface.restoring?.title ?? "",
-                   isPresented: Binding { interface.restoring != nil } set: { if !$0 { interface.restoring = nil } },
-                   presenting: interface.restoring) { question in
+            .box($interface.restoring, \.title) { question in
                 Button("Khôi phục", role: .destructive) {
                     confirm(question, question.toRestore, "Không khôi phục được") { $0.forEach(store.restore) }
                 }
@@ -47,12 +38,11 @@ struct Questions: ViewModifier {
             } message: { question in
                 Text("Mọi thứ trong máy ảo này sau lần sao lưu \(Format.ago(question.going.first?.backup)) sẽ mất, không hoàn tác được.")
             }
-            .alert(interface.forcing?.title ?? "",
-                   isPresented: Binding { interface.forcing != nil } set: { if !$0 { interface.forcing = nil } },
-                   presenting: interface.forcing) { question in
+            .box($interface.forcing, \.title) { question in
                 Button("Buộc dừng", role: .destructive) {
                     let ids = question.toForce(store.stuck)
-                    store.say(question.notForced(ids, in: store.library.instances))
+                    let others = question.notForced(ids, in: store.library.instances)
+                    if !others.isEmpty { store.say(others) }
                     store.answered(question)
                     store.stop(ids, force: true)
                 }
@@ -60,9 +50,7 @@ struct Questions: ViewModifier {
             } message: { question in
                 Text(question.why + "\n\nBuộc dừng có thể mất dữ liệu app chưa kịp ghi.")
             }
-            .alert(interface.telling?.title ?? "",
-                   isPresented: Binding { interface.telling != nil } set: { if !$0 { interface.telling = nil } },
-                   presenting: interface.telling) { _ in
+            .box($interface.telling, \.title) { _ in
                 Button("Đóng") {}.keyboardShortcut(.defaultAction)
             } message: { failure in
                 Text(failure.why)
@@ -77,8 +65,30 @@ struct Questions: ViewModifier {
             }
     }
 
+    /// What deleting them takes away.
+    private func lost(_ question: Question) -> String {
+        let saved = question.backups.count, isOne = question.going.count == 1
+        var text = "Danh tính và toàn bộ dữ liệu app trong instance bị xóa hẳn, không hoàn tác được."
+        if !isOne { text = question.names + "\n\n" + text }
+        if saved > 0 { text += isOne ? " Bản sao lưu của nó cũng bị xóa." : " Bản sao lưu của \(saved) máy ảo Android trong số đó cũng bị xóa." }
+        if question.left > 0 { text += " \(question.left) instance đang mở hoặc không đọc được sẽ giữ nguyên." }
+        return text
+    }
+
     private func confirm(_ question: Question, _ left: ([Instance]) -> Set<String>, _ failed: String, _ run: (Set<String>) -> Void) {
         let now = store.library.instances
         question.confirm(left(now), in: now, failed, run, tell: store.tell)
+    }
+}
+
+@MainActor private func isThere<Item: Sendable>(_ item: Binding<Item?>) -> Binding<Bool> {
+    Binding { item.wrappedValue != nil } set: { if !$0 { item.wrappedValue = nil } }
+}
+
+extension View {
+    /// An alert while there is something to say. Swift 6.1 cannot make out several with their bindings written in place.
+    fileprivate func box<Item: Sendable>(_ item: Binding<Item?>, _ title: (Item) -> String, @ViewBuilder actions: (Item) -> some View,
+                                         @ViewBuilder message: (Item) -> some View) -> some View {
+        alert(item.wrappedValue.map(title) ?? "", isPresented: isThere(item), presenting: item.wrappedValue, actions: actions, message: message)
     }
 }
