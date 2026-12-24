@@ -96,8 +96,8 @@ final class Dumpsys {
     }
     boolean visible = !st.isEmpty() && !st.get(0)[1].equals("stopped");  // Home and lock stop every activity
     if (top) {
-      b.append("TASK ").append(pkg).append(" id=").append(AppTasks.id()).append(" userId=0\n");
       if (!st.isEmpty()) {
+        b.append("TASK ").append(pkg).append(" id=").append(AppTasks.id()).append(" userId=0\n");
         b.append("  ACTIVITY ").append(component(pkg, st.get(0)[0])).append(' ').append(Integer.toHexString(st.get(0)[0].hashCode()))
             .append(" pid=").append(pid).append('\n');
       }
@@ -161,7 +161,9 @@ final class Dumpsys {
     if (focused == null) focused = resumed;
     if (focused != null) b.append("  mCurrentFocus=").append(focused).append('\n');
     else if (act != null) b.append("  mCurrentFocus=null\n");
-    if (act != null) b.append("  mFocusedApp=").append(record(pkg, act, act.hashCode())).append('\n');
+    // Not a stopped one: behind the home or lock screen a device names the launcher, and tools take this for the app in front.
+    boolean front = act != null && !st.get(0)[1].equals("stopped");
+    if (act != null) b.append("  mFocusedApp=").append(front ? record(pkg, act, act.hashCode()) : "null").append('\n');
     return b.toString();
   }
 

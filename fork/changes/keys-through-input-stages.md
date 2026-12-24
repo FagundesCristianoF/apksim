@@ -37,7 +37,6 @@
     - `runtime/src/main/java/dev/apksim/DeviceControls.java`: `window key`
     - `runtime/src/main/java/dev/apksim/CommandLog.java`, `ControlCheck.java`, `scripts/drive.py`, `scripts/ctl.py`,
       `scripts/control-echo-check.py`: the text of `paste64` stays out of logs
-    - `runtime/src/main/java/dev/apksim/TouchMode.java`: `left`
     - `native/simwindow.m`: `keyDown`, `nativeKey`
     - `scripts/adb-check.py`: `key_flags`
     - `testapks/composeapp/app/src/main/AndroidManifest.xml`: `KeysActivity`
@@ -56,6 +55,9 @@
   adb connect localhost:5600
   python3 scripts/key-focus-check.py 7400 --adb localhost:5600
   ```
+- Beside it: a key that leaves touch mode is upstream's (`ShadowSimViewRootImpl.ensureTouchMode`), as is what moves a caret
+  (its 1292). Its `Host.moveFocus` and `sendKeyEvent` (1246) were not taken: they do by hand, in `Host`, what ViewRootImpl's
+  stages do here, and there is one way for a key.
 - On upstream sync: a new caller of `dispatchKeyEvent` in `Host` goes through `KeyDelivery.deliver`. Drop this change when
   upstream passes the proof without it.
 - Depends on: none.

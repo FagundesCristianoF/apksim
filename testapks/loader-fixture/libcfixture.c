@@ -441,27 +441,10 @@ static const char *check_variadics(const char *dir) {
   int a = 0, b = 0;
   wchar_t word[16];
   if (swscanf(L"12 euro 0x1f", L"%d %15ls %x", &a, word, &b) != 3 || a != 12 || b != 31 || wcscmp(word, L"euro")) FAIL("swscanf read %d and %d", a, b);
-  // More conversions than registers: a UUID read byte by byte, with where it ended. Neither a suppressed one, nor a '%'
-  // that is text or belongs to a set takes an argument.
-  static const char uuid[] = "00112233-4455-6677-8899-aabbccddeeff";
-#define BYTES(b) &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &b[6], &b[7], &b[8], &b[9], &b[10], &b[11], &b[12], &b[13], &b[14], &b[15]
-#define HEX4 "%2hhx%2hhx-%2hhx%2hhx"
-#define UUID "%2hhx%2hhx" HEX4 "-" HEX4 "-%2hhx%2hhx%2hhx%2hhx%2hhx%2hhx"
-  unsigned char id[16] = {0}, again[16] = {0};
-  int end = 0;
-  if (sscanf(uuid, UUID "%n", BYTES(id), &end) != 16 || end != 36) FAIL("sscanf of a UUID ended at %d", end);
-  for (int i = 0; i < 16; i++) if (id[i] != i * 0x11) FAIL("sscanf of a UUID: byte %d is %02x", i, id[i]);
-  char set[8] = "";
-  if (sscanf("5% 6 ]%a 9", "%d%% %*d %[]%a] %d", &a, set, &b) != 3 || a != 5 || b != 9 || strcmp(set, "]%a")) FAIL("sscanf read %d, \"%s\" and %d", a, set, b);
   char path[512];
   snprintf(path, sizeof path, "%s/libcfixture.txt", dir);
   FILE *f = fopen(path, "w+e");
   if (!f) FAIL("fopen: errno %d", errno);
-  if (fputs(uuid, f) < 0) FAIL("fputs");
-  rewind(f);
-  end = 0;
-  if (fscanf(f, UUID "%n", BYTES(again), &end) != 16 || end != 36 || memcmp(id, again, sizeof id)) FAIL("fscanf of a UUID ended at %d", end);
-  if (freopen(path, "w+e", f) != f) FAIL("freopen: errno %d", errno);
   // Longer than any fixed buffer a formatter might use.
   static char big[9001];
   memset(big, 'b', 9000);
@@ -500,6 +483,91 @@ static const char *check_long_call(JNIEnv *env, jobject fixture) {
   return "ok";
 }
 
+// The scanf family stores through as many pointers as the format has. A UUID parser's has 17: apksim passed 12 on, and
+// the rest was stored through whatever was on the stack.
+#define UUID "00112233-4455-6677-8899-aabbccddeeff"
+#define UUID_FORMAT(x, n) x x x x "-" x x "-" x x "-" x x "-" x x x x x x n
+#define UUID_POINTERS(u, n) &u[0], &u[1], &u[2], &u[3], &u[4], &u[5], &u[6], &u[7], &u[8], &u[9], &u[10], &u[11], &u[12], &u[13], &u[14], &u[15], &n
+static int call_vsscanf(const char *s, const char *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vsscanf(s, f, v);
+  va_end(v);
+  return r;
+}
+static int call_vfscanf(FILE *in, const char *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vfscanf(in, f, v);
+  va_end(v);
+  return r;
+}
+static int call_vswscanf(const wchar_t *s, const wchar_t *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vswscanf(s, f, v);
+  va_end(v);
+  return r;
+}
+static int call_vfwscanf(FILE *in, const wchar_t *f, ...) {
+  va_list v;
+  va_start(v, f);
+  int r = vfwscanf(in, f, v);
+  va_end(v);
+  return r;
+}
+static const char *check_scans(const char *dir) {
+  char path[512];
+  snprintf(path, sizeof path, "%s/libcfixture-uuid.txt", dir);
+  FILE *f = fopen(path, "w+e");
+  if (!f) FAIL("fopen: errno %d", errno);
+  if (fputs(UUID, f) < 0) FAIL("fputs: errno %d", errno);
+  static const char *const names[] = {"sscanf", "vsscanf", "fscanf", "vfscanf", "swscanf", "vswscanf", "fwscanf", "vfwscanf"};
+  for (int i = 0; i < 8; i++) {
+    unsigned char u[17];
+    memset(u, 0xee, sizeof u);
+    int n = -1, r = -1;
+    if (i == 6 && !(f = freopen(path, "re", f))) FAIL("freopen: errno %d", errno);  // a stream is of bytes or of wide characters
+    rewind(f);
+    static const char format[] = UUID_FORMAT("%2hhx", "%n");
+    static const wchar_t wide[] = UUID_FORMAT(L"%2hhx", L"%n");
+    switch (i) {
+      case 0: r = sscanf(UUID, format, UUID_POINTERS(u, n)); break;
+      case 1: r = call_vsscanf(UUID, format, UUID_POINTERS(u, n)); break;
+      case 2: r = fscanf(f, format, UUID_POINTERS(u, n)); break;
+      case 3: r = call_vfscanf(f, format, UUID_POINTERS(u, n)); break;
+      case 4: r = swscanf(L"" UUID, wide, UUID_POINTERS(u, n)); break;
+      case 5: r = call_vswscanf(L"" UUID, wide, UUID_POINTERS(u, n)); break;
+      case 6: r = fwscanf(f, wide, UUID_POINTERS(u, n)); break;
+      case 7: r = call_vfwscanf(f, wide, UUID_POINTERS(u, n)); break;
+    }
+    if (r != 16 || n != 36) FAIL("%s of a UUID gave %d and %d characters", names[i], r, n);
+    for (int k = 0; k < 16; k++) if (u[k] != k * 0x11) FAIL("%s of a UUID: byte %d is %02x", names[i], k, u[k]);
+    if (u[16] != 0xee) FAIL("%s of a UUID wrote past it", names[i]);
+  }
+  fclose(f);
+  unlink(path);
+  // What takes a pointer and what takes none: %*, %%, and sets with a ] or a %d of their own. The last one's is on the
+  // stack, so one too many or too few before it is another's.
+  int a = 0, b = 0, c = 0, d = 0, e = 0, last = 0, end = 0;
+  char set[8] = "", not[8] = "", s[8] = "";
+  int r = sscanf("1 2 3% ]%d zy] 4 5 word 6 7", "%d %*d %d%% %[]%d] %[^]]] %*[0-9] %d %*s %d %d%n%s", &a, &b, set, not, &c, &d, &e, &end, s);
+  if (r != 7 || a != 1 || b != 3 || strcmp(set, "]%d") || strcmp(not, "zy") || c != 5 || d != 6 || e != 7 || end != 27 || s[0]) FAIL("sscanf with %%*, %%%% and sets gave %d: %d %d \"%s\" \"%s\" %d %d %d, %d characters", r, a, b, set, not, c, d, e, end);
+  // More than any list written out: 40 numbers and the count.
+  int many[41];
+  memset(many, 0, sizeof many);
+#undef TEN
+#define TEN "%d%d%d%d%d%d%d%d%d%d"
+#define AT(i) &many[i], &many[i + 1], &many[i + 2], &many[i + 3], &many[i + 4], &many[i + 5], &many[i + 6], &many[i + 7], &many[i + 8], &many[i + 9]
+  r = sscanf(" 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10 1 2 3 4 5 6 7 8 9 10", TEN TEN TEN TEN "%n", AT(0), AT(10), AT(20), AT(30), &last);
+  if (r != 40 || last != 84) FAIL("sscanf of 40 numbers gave %d, %d characters", r, last);
+  for (int i = 0; i < 41; i++) if (many[i] != (i < 40 ? i % 10 + 1 : 0)) FAIL("sscanf of 40 numbers: number %d is %d", i, many[i]);
+  // Fewer than the format has: only those are stored.
+  a = b = -1;
+  if (sscanf("8 x", "%d %d", &a, &b) != 1 || a != 8 || b != -1 || sscanf("", "%d", &a) != EOF) FAIL("sscanf of a short text gave %d and %d", a, b);
+  return "ok";
+}
+
 // Characters past ASCII through %ls and %lc: Android's locale is always UTF-8.
 static const char *check_wide_text(void) {
   wchar_t w[16], word[16];
@@ -525,9 +593,10 @@ static const char *check_dlopen(const char *dir) {
   Dl_info info;
   void *pagesize = dlsym(libc, "getpagesize");
   if (pagesize && dladdr(pagesize, &info) && info.dli_fname && strstr(info.dli_fname, "loaderfixture")) FAIL("dlsym(libc.so, getpagesize) is this library's own");
-  static const char *system_libs[] = {"libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so", "libEGL.so", "libGLESv2.so"};
+  static const char *system_libs[] = {"libm.so", "libdl.so", "liblog.so", "libandroid.so", "libz.so", "libEGL.so", "libGLESv2.so", "libnativewindow.so"};
   for (size_t i = 0; i < sizeof system_libs / sizeof system_libs[0]; i++)
     if (!dlopen(system_libs[i], RTLD_NOW)) FAIL("dlopen(%s): %s", system_libs[i], dlerror());
+  if (!dlsym(dlopen("libnativewindow.so", RTLD_NOW), "AHardwareBuffer_allocate")) FAIL("dlsym(libnativewindow.so, AHardwareBuffer_allocate): %s", dlerror());
   // The APK's own libraries, by name and through a folder that holds no such file.
   if (!dlopen("libloaderfixture.so", RTLD_NOW | RTLD_NOLOAD)) FAIL("dlopen(libloaderfixture.so, RTLD_NOLOAD): %s", dlerror());
   if (dlerror()) FAIL("dlerror after a dlopen that worked");
@@ -1153,6 +1222,8 @@ const char *check_processors(void);
 const char *check_kernel_files(void);
 const char *check_own_memory(void);
 const char *check_walk(const char *dir);
+const char *check_fts(const char *dir);
+const char *check_fts_device(void);
 // sharedfixture.c
 const char *check_shared_memory(void);
 // futexfixture.c
@@ -1165,6 +1236,8 @@ const char *check_signal_queue(void);
 const char *check_signalfd(void);
 const char *check_process_signals(void);
 const char *check_block_all(int block);
+const char *check_thread_end(void);
+const char *check_thread_number(void);
 
 JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNIEnv *env, jobject self, jstring jname, jstring jdir) {
   const char *name = (*env)->GetStringUTFChars(env, jname, NULL), *dir = (*env)->GetStringUTFChars(env, jdir, NULL);
@@ -1180,6 +1253,7 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "signals")      ? check_signals()
                   : !strcmp(name, "variadics")    ? check_variadics(dir)
                   : !strcmp(name, "longCall")     ? check_long_call(env, self)
+                  : !strcmp(name, "scans")        ? check_scans(dir)
                   : !strcmp(name, "wideText")     ? check_wide_text()
                   : !strcmp(name, "numbers")      ? check_numbers()
                   : !strcmp(name, "locale")       ? check_locale()
@@ -1197,6 +1271,8 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "kernelFiles")  ? check_kernel_files()
                   : !strcmp(name, "ownMemory")    ? check_own_memory()
                   : !strcmp(name, "walk")         ? check_walk(dir)
+                  : !strcmp(name, "fts")          ? check_fts(dir)
+                  : !strcmp(name, "ftsDevice")    ? check_fts_device()
                   : !strcmp(name, "sharedMemory") ? check_shared_memory()
                   : !strcmp(name, "signalMasks")  ? check_signal_masks()
                   : !strcmp(name, "signalQueue")  ? check_signal_queue()
@@ -1218,6 +1294,8 @@ JNIEXPORT jstring JNICALL Java_dev_apksim_composeapp_LoaderFixture_checkLibc(JNI
                   : !strcmp(name, "piFutex")      ? check_pi_futex()
                   : !strcmp(name, "piFutexOwner") ? check_pi_futex_owner()
                   : !strcmp(name, "piFutexContended") ? check_pi_futex_contended()
+                  : !strcmp(name, "threadEnd")    ? check_thread_end()
+                  : !strcmp(name, "threadNumber") ? check_thread_number()
                   : !strcmp(name, "room")         ? check_room(dir)
                   : !strcmp(name, "memoryCalls") ? check_memory_calls()
                                                   : "no such check";

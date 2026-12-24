@@ -23,6 +23,8 @@ public final class VideoSurfaces {
   private static final class Entry {
     final View view;
     volatile Bitmap picture;
+    /** The picture's {@link #turn()}. Guarded by readers. */
+    long turn;
     // HWUI can rasterize the preceding display list while the main thread records its successor.
     Bitmap recorded;
     Bitmap previous;
@@ -49,6 +51,14 @@ public final class VideoSurfaces {
   public static long publishedCount() {
     return published.get();
   }
+
+  private static final java.util.concurrent.atomic.AtomicLong turns = new java.util.concurrent.atomic.AtomicLong();
+
+  /** A picture's place among those of every producer: taken when it is drawn, for one that is published later. */
+  public static long turn() {
+    return turns.incrementAndGet();
+  }
+
   /** libwebrtc frames dropped for --video blank (here: SimEglRenderer references org.webrtc, which not every app has). */
   static final java.util.concurrent.atomic.AtomicLong webrtcBlank = new java.util.concurrent.atomic.AtomicLong();
 
@@ -155,7 +165,7 @@ public final class VideoSurfaces {
   }
 
   // One pin for the current picture, one per display list and one for each draw in progress.
-  // Only ShadowSimSurface, EglWindow and NativeWindows own their pools: never recycle pictures supplied by codecs or cameras.
+  // Only ShadowSimSurface, PicturePool's users and NativeWindows own their pictures: never recycle pictures supplied by codecs or cameras.
   private static final class Pins {
     int count;
     boolean retired;
@@ -176,7 +186,7 @@ public final class VideoSurfaces {
     }
   }
 
-  /** [frame], of a producer's own pool, is recycled once nobody reads it. */
+  /** [frame]'s owner is done with it: recycled once no view shows it and no display list has it. */
   public static void retire(Bitmap frame) {
     synchronized (readers) {
       Pins pins = readers.get(frame);
@@ -189,20 +199,6 @@ public final class VideoSurfaces {
     synchronized (readers) {
       return readers.containsKey(frame);
     }
-  }
-
-  /**
-   * The place in [pool], from [next] on, of a picture of [width] x [height] that nobody reads, for a producer to fill. One
-   * still read when all are, or of another size, is retired and has a new one in its place.
-   */
-  public static int spare(Bitmap[] pool, int next, int width, int height) {
-    int slot = next;
-    for (int i = 0; i < pool.length && pool[slot] != null && inUse(pool[slot]); i++) slot = (slot + 1) % pool.length;
-    Bitmap old = pool[slot];
-    if (old != null && old.getWidth() == width && old.getHeight() == height && !old.isRecycled() && !inUse(old)) return slot;
-    pool[slot] = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-    if (old != null) retire(old);
-    return slot;
   }
 
   static void withPicture(SurfaceTexture surface, Canvas canvas, java.util.function.Consumer<Bitmap> draw) {
@@ -251,6 +247,9 @@ public final class VideoSurfaces {
     for (SurfaceTexture t : ENTRIES.keySet()) {
       if (name.equals(t.toString())) return t;
     }
+    for (SurfaceTexture t : InputSurface.textures()) {
+      if (name.equals(t.toString())) return t;
+    }
     return null;
   }
 
@@ -267,39 +266,75 @@ public final class VideoSurfaces {
     e.bufferSize = width > 0 && height > 0 && width <= 16384 && height <= 16384 ? (long) width << 32 | height : 0;
   }
 
-  /** [surface]'s buffer size, {width, height}, or null when nothing set one. */
+  /** [surface]'s buffer size, {width, height}, or null when nothing set one. An encoder's is the size it encodes. */
   public static int[] bufferSize(SurfaceTexture surface) {
     Entry e = surface == null ? null : ENTRIES.get(surface);
+    InputSurface input = e == null ? InputSurface.of(surface) : null;
+    if (input != null) return new int[] {input.width(), input.height()};
     long size = e == null ? 0 : e.bufferSize;
     return size == 0 ? null : new int[] {(int) (size >>> 32), (int) size};
   }
 
-  /** The size the view showing [surface] draws at, or null. */
+  /** The size the view showing [surface] draws at, or null while it has none. */
   static int[] viewSize(SurfaceTexture surface) {
     Entry e = surface == null ? null : ENTRIES.get(surface);
-    return e == null || e.view.getWidth() <= 0 ? null : new int[] {e.view.getWidth(), e.view.getHeight()};
+    if (e == null) return null;
+    int w = e.view.getWidth(), h = e.view.getHeight();
+    return w <= 0 || h <= 0 ? null : new int[] {w, h};
+  }
+
+  /** The next frame of a SurfaceTexture no view shows, which owns [frame] from now on. */
+  static void queue(SurfaceTexture surface, GraphicFrame frame, long timestamp) {
+    if (ShadowSimSurfaceTexture.offer(surface, frame, timestamp == InputSurface.NOW ? System.nanoTime() : timestamp)) published.incrementAndGet();
+  }
+
+  /** As {@link #publish(SurfaceTexture, Bitmap, long)}, drawn now. */
+  public static void publish(SurfaceTexture surface, Bitmap picture) {
+    publish(surface, picture, InputSurface.NOW);
   }
 
   /**
    * Shows [picture] (null clears) and, as SurfaceTexture would, tells the view's listener on the main thread: once for the
-   * pictures that came since it last heard, as the view shows only the latest.
+   * pictures that came since it last heard, as the view shows only the latest. An encoder ({@link InputSurface}) takes it
+   * with its time in nanoseconds, or {@link InputSurface#NOW}; any other SurfaceTexture no view shows gets a copy of it as
+   * its next frame, for the app's updateTexImage.
    */
-  public static void publish(SurfaceTexture surface, Bitmap picture) {
+  public static void publish(SurfaceTexture surface, Bitmap picture, long timeNs) {
+    publish(surface, picture, timeNs, 0);
+  }
+
+  /**
+   * The same for a picture drawn at [turn] (0: now). False, and nothing done, when the view already shows one drawn after
+   * it: a native window's picture waits for a vsync, and a Canvas, Java's EGL or a codec may draw in the meantime.
+   */
+  public static boolean publish(SurfaceTexture surface, Bitmap picture, long timeNs, long turn) {
     Entry e = ENTRIES.get(surface);
-    if (e == null) return;
-    if (picture != null) {
-      published.incrementAndGet();
-      e.pictures.incrementAndGet();
-      e.producer = true;
+    if (e == null) {
+      if (picture == null) return true;
+      InputSurface input = InputSurface.of(surface);
+      if (input != null) {
+        input.picture(picture, timeNs);
+      } else if (ShadowSimSurfaceTexture.open(surface)) {
+        queue(surface, GraphicFrame.of(picture, android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE), timeNs);
+      }
+      return true;
     }
     synchronized (readers) {
-      if (ENTRIES.get(surface) != e) return;
+      if (ENTRIES.get(surface) != e) return false;
+      if (turn == 0) turn = turn();
+      if (turn < e.turn) return false;
+      e.turn = turn;
       pin(picture);
       Bitmap old = e.picture;
       e.picture = picture;
       unpin(old);
     }
-    if (!e.posted.compareAndSet(false, true)) return;
+    if (picture != null) {
+      published.incrementAndGet();
+      e.pictures.incrementAndGet();
+      e.producer = true;
+    }
+    if (!e.posted.compareAndSet(false, true)) return true;
     e.main.post(() -> {
       e.posted.set(false);  // before the view is drawn: a picture that comes meanwhile posts again
       if (ENTRIES.get(surface) != e) return;
@@ -309,5 +344,6 @@ public final class VideoSurfaces {
       }
       e.view.invalidate();
     });
+    return true;
   }
 }

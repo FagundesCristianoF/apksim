@@ -9,7 +9,7 @@
     with int flags and with `PackageInfoFlags`, fill `signingInfo` for `GET_SIGNING_CERTIFICATES` and `signatures` for
     `GET_SIGNATURES`, for every installed package. Without those flags both fields stay null.
   - A signer a package was registered with is the one named, whichever of the two is asked for.
-  - The stand-in browser, documents app and WebView are signed by `CN=apksim stand-in package`, never by the certificate of the
+  - The stand-in browser, documents app, storage provider and WebView are signed by `CN=apksim stand-in package`, never by the certificate of the
     package they stand in for.
   - `getPackageArchiveInfo` of a signed file (v1, v2 or v3) names its signer, with its public keys and scheme version, and is
     null for one whose content was changed, an installed package's own APK as well.
@@ -17,6 +17,7 @@
   - Upstream files changed:
     - `runtime/src/main/java/dev/apksim/health/ShadowSimPackageManager.java`: the signers
     - `runtime/src/main/java/dev/apksim/InstallState.java`: no empty `signatures` for the stand-in browser and documents app
+    - `runtime/src/main/java/dev/apksim/DeviceDocuments.java`: none for the storage provider's package (upstream 1230)
     - `scripts/crossapp-check.py`: the peer's signer, and a scroll to "Bind a private one", which that line and
       upstream's own new lines (1061) push below the fold
     - `testapks/composeapp/app/src/main/kotlin/dev/apksim/composeapp/CrossAppActivity.kt`: the line it reads

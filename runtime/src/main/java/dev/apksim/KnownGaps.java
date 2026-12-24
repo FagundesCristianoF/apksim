@@ -34,6 +34,9 @@ public final class KnownGaps {
    */
   private static final Map<String, String> USES = Map.of(
       "webview", "WebView pages do not load here: the view says why, and WebViewClient gets onReceivedError",
+      "webview-network", "WebView does not call shouldInterceptRequest yet: what the app would answer there is asked of the server",
+      "webview-input", "WebView pages have no date, time, colour or file picker, no pinch zoom and no text selection by touch yet",
+      "webview-dialogs", "WebView pages have no alert, confirm or prompt yet: each is answered as dismissed",
       "telephony-sms", "SMS are not sent: there is no radio, and no sent or delivered intent follows",
       "microphone", "MediaRecorder records silence: there is no microphone");
 
@@ -140,11 +143,11 @@ public final class KnownGaps {
 
   /** Where the limitations page says more. */
   private static String page(String key) {
-    return key.equals("webview") ? PAGE + "#webview-pages" : PAGE;
+    return key.startsWith("webview") ? PAGE + "#webview-pages" : PAGE;
   }
 
   /** The app used a subsystem of {@link #USES} through {@code call}: one line on stderr, for the first use of a run. */
-  static synchronized void used(String key, String call) {
+  public static synchronized void used(String key, String call) {
     String before = System.getProperty(USED, "");
     if ((";" + before).contains(";" + key + "=")) return;
     System.setProperty(USED, before + key + "=" + call + ";");

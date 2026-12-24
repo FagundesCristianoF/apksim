@@ -49,7 +49,6 @@ final class KeyDelivery {
       if (!TouchMode.key(root, k)) root.dispatchKeyEvent(k);
       return;
     }
-    boolean touch = root.isInTouchMode();
     try {
       enqueue.invoke(vri, k, null, 0, true);
     } catch (InvocationTargetException e) {
@@ -57,7 +56,6 @@ final class KeyDelivery {
     } catch (IllegalAccessException e) {
       throw new IllegalStateException(e);
     }
-    if (touch && !root.isInTouchMode()) TouchMode.left();
   }
 
   private static boolean platformBack(ViewRootImpl vri, KeyEvent k) {

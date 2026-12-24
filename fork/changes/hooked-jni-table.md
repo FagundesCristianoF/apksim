@@ -16,7 +16,7 @@
       file calls them through `*env`
     - `native/jnibridge.c`, `native/linux/jnibridge_linux.c`: the call of `jni_classes_install`; the Linux one keeps the JVM's table
     - `native/atrace.c`: every call after `atrace_init`
-    - `native/expatparser.c`, `native/devicepaths.c`: the A functions (`CallVoidMethodA`) where upstream has the variadic ones
+    - `native/expatparser.c`, `native/devicepaths.c`, `native/hwbuffer.c`: the A functions (`CallVoidMethodA`) where upstream has the variadic ones
     - `scripts/native-stubs-check.py`: no variadic call through a thread's table
     - `scripts/ci-changes.sh`: `mac-native`, which runs that check, also for `native/linux/`
     - `testapks/loader-fixture/build.sh`

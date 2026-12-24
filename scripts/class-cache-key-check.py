@@ -39,6 +39,7 @@ TRANSLATOR = "dev/apksim/dex/"
 # translation or whether a kept one is used.
 ALLOWED = {
     "dev/apksim/AppClasses": {
+        "dev/apksim/MappedClass": "hands a kept translation's bytes to the JDK as they are; what is translated stays the same",
         "dev/apksim/AppLoader": "files the app put on its own path: whose classes answer, each file translated under its"
                                 " own key with what it asked about the others recorded (AppClasses.answer)",
         "dev/apksim/AppLoader$Added": "the same",
@@ -66,6 +67,7 @@ ALLOWED = {
         "dev/apksim/CompatTable": "the CI harness sets the target its fixture runs as",
     },
     "dev/apksim/dex/Probes": {
+        "dev/apksim/Answers": "run time only: marks what the `deps` control command answers when it fails (Probes.command)",
         "dev/apksim/ResourceHits": "run time only: probed classes report the resources an app read (Probes.cacheKey"
                                    " keys the probed classes)",
     },

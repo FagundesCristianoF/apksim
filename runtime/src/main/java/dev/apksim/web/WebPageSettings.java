@@ -4,7 +4,7 @@ import org.robolectric.fakes.RoboWebSettings;
 
 /** A WebView's settings: Robolectric's fields with a device's defaults. The page reads them; CHANGED says when to. */
 final class WebPageSettings extends RoboWebSettings {
-  /** The engine in scripts/browser-engine.tsv (scripts/webview-check.sh compares): asked for before an engine runs. */
+  /** The engine in scripts/browser-engine.tsv (scripts/webview-engine-check.sh compares): asked for before an engine runs. */
   static final String ENGINE = "159.0.8154.112";
   /** The engine's own, unchanged: a site is told what it talks to (docs/internals/browser.md). */
   static final String USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko)"

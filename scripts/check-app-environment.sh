@@ -136,11 +136,12 @@ has "but beam's does, as its launches do not read it" "$out" "a standby boots"
 # it is not. (serve's own process is not an app's: its launcher exec is before the filter.) Only names written out in
 # the getenv call are found.
 #   APKSIM_COLD_WHY_LOG: the client's, before there is a JVM. APKSIM_SECRETS_KEY_FILE: where the key is, not the app's to
-#   know (`apksim rec secrets` reads it). DYLD_INSERT_LIBRARIES: the launcher sets its own after the filter.
+#   know (`apksim rec secrets` reads it). DYLD_INSERT_LIBRARIES, APKSIM_TMPFILE_DIR: the launcher sets its own after
+#   the filter.
 #   CI, OPUSENC_MIN_SNR: read by checks, not by an instance.
 #   ANDROID_ROOT: the app's own native code asks for it, and the shim answers /system (bionic_common.c, a comment).
 LIST=" $(sed -n '/^app_env_ok()/,/^}/p' apksim | sed 's/#.*//' | grep -oE '[A-Za-z_][A-Za-z0-9_]*[|)]' | tr -d '|)' | tr '\n' ' ') "
-NOT_PASSED=" ANDROID_ROOT APKSIM_COLD_WHY_LOG APKSIM_SECRETS_KEY_FILE CI DYLD_INSERT_LIBRARIES OPUSENC_MIN_SNR "
+NOT_PASSED=" ANDROID_ROOT APKSIM_COLD_WHY_LOG APKSIM_SECRETS_KEY_FILE APKSIM_TMPFILE_DIR CI DYLD_INSERT_LIBRARIES OPUSENC_MIN_SNR "
 missing=""
 for V in $(grep -rhoE 'getenv\("[A-Za-z_0-9]+"\)' --include='*.java' --include='*.c' --include='*.m' --include='*.h' --include='*.cpp' --exclude-dir=serve runtime/src/main/java native \
     | sed 's/.*"\(.*\)".*/\1/' | sort -u); do

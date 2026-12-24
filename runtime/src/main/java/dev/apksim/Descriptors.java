@@ -77,6 +77,19 @@ public final class Descriptors {
     }
   }
 
+  /** A connected socket's descriptor. */
+  static FileDescriptor of(java.net.Socket s) throws IOException {
+    try {
+      Method impl = java.net.Socket.class.getDeclaredMethod("getImpl");
+      impl.setAccessible(true);
+      Method fd = java.net.SocketImpl.class.getDeclaredMethod("getFileDescriptor");
+      fd.setAccessible(true);
+      return (FileDescriptor) fd.invoke(impl.invoke(s));
+    } catch (ReflectiveOperationException e) {
+      throw new IOException(e);
+    }
+  }
+
   /**
    * The descriptor's number, which is the caller's to close from here on: [fd] names nothing any more, and neither
    * closing it (or the stream it came from) nor collecting it closes the file. -1 when it was closed already.
@@ -85,16 +98,6 @@ public final class Descriptors {
     synchronized (fd) {
       int n = number(fd);
       set(fd, -1);  // drops the JDK's cleanup with the number
-      return n;
-    }
-  }
-
-  /** {@link #take}, with [fd] left owning a duplicate: for a file something else will still read through it. */
-  static int takeLeavingCopy(FileDescriptor fd) throws IOException {
-    synchronized (fd) {
-      int copy = dup(number(fd));
-      int n = take(fd);
-      own(fd, copy);
       return n;
     }
   }

@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
 import org.robolectric.shadows.ShadowApplicationPackageManager;
 
 /**
@@ -45,6 +46,8 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
           + "SYE1BRFA73l3X/arKqyypoBOSqMyMDAwHQYDVR0OBBYEFPEhbihnYeMyUPNP+A1CDS3I2udvMA8GA1UdEwEB/wQFMAMBAf8wCgYI"
           + "KoZIzj0EAwIDSAAwRQIgcRPQH6EQxP+54W5/3ZE6BnKG6WGnCwFXXyDiUsqOc94CIQDBoUP0Cnot0Va3vRjO3sIf09V94jmWax0D"
           + "9CerqTa7rA==";
+  /** The one asked: in Application.attachBaseContext the application has none of its own yet. */
+  @RealObject private ApplicationPackageManager self;
 
   @Implementation
   @Override
@@ -156,7 +159,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     java.util.Map<String, android.graphics.drawable.Drawable> set = org.robolectric.util.ReflectionHelpers.getStaticField(
         org.robolectric.shadows.ShadowPackageManager.class, "applicationIcons");
     android.graphics.drawable.Drawable icon = set.get(info.packageName);
-    return icon != null ? icon : info.loadIcon(RuntimeEnvironment.getApplication().getPackageManager());
+    return icon != null ? icon : info.loadIcon(self);
   }
 
   @Implementation
@@ -385,7 +388,8 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
     PackageInfo info = ((ShadowSimPackageManager) org.robolectric.shadow.api.Shadow.extract(app.getPackageManager()))
         .getInternalMutablePackageInfo(app.getPackageName());
     if (info == null) return;
-    if (info.firstInstallTime == 0) info.firstInstallTime = millis;
+    // An app updated by `adb install` keeps the time it was first installed (Updates).
+    if (info.firstInstallTime == 0) info.firstInstallTime = Long.getLong("apksim.firstInstallTime", millis);
     if (info.lastUpdateTime == 0) info.lastUpdateTime = millis;
   }
 
@@ -472,20 +476,20 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   @Implementation
   @Override
   protected PackageManager.Property getProperty(String name, String packageName) throws PackageManager.NameNotFoundException {
-    return dev.apksim.ManifestProperties.get(manager(), name, packageName, null);
+    return dev.apksim.ManifestProperties.get(self, name, packageName, null);
   }
 
   @Implementation
   @Override
   protected PackageManager.Property getProperty(String name, android.content.ComponentName component)
       throws PackageManager.NameNotFoundException {
-    return dev.apksim.ManifestProperties.get(manager(), name, component.getPackageName(), component.getClassName());
+    return dev.apksim.ManifestProperties.get(self, name, component.getPackageName(), component.getClassName());
   }
 
   @Implementation
   protected PackageManager.Property getPropertyAsUser(String name, String packageName, String className, int user)
       throws PackageManager.NameNotFoundException {
-    return dev.apksim.ManifestProperties.get(manager(), name, packageName, className);
+    return dev.apksim.ManifestProperties.get(self, name, packageName, className);
   }
 
   @Implementation
@@ -514,12 +518,7 @@ public class ShadowSimPackageManager extends ShadowApplicationPackageManager {
   }
 
   /** Of the app's own package, the one an app can see here. */
-  private static java.util.List<PackageManager.Property> queryProperty(String kind, String name) {
-    return dev.apksim.ManifestProperties.query(manager(), kind, name, ActivityThread.currentPackageName());
-  }
-
-  /** The app's, or the system context's while the app is not there to ask (see {@link #isOwn}). */
-  private static PackageManager manager() {
-    return dev.apksim.PermissionGuards.context().getPackageManager();
+  private java.util.List<PackageManager.Property> queryProperty(String kind, String name) {
+    return dev.apksim.ManifestProperties.query(self, kind, name, ActivityThread.currentPackageName());
   }
 }

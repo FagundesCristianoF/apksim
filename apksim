@@ -52,12 +52,14 @@ has_script() {
   else echo "apksim $1: Mac only (scripts/$2 is not in the Linux image)" >&2; fi
   exit 2
 }
-# Two short commands, handled here so they work whatever version is pinned: `apksim use` (scripts/use.sh) pins this Mac
-# to a release, and `apksim inspect` lets a web app's sessions ask for the network inspector.
+# Short commands, handled here so they work whatever version is pinned: `apksim use` (scripts/use.sh) pins this Mac
+# to a release, `apksim inspect` lets a web app's sessions ask for the network inspector, and `apksim gles`
+# (scripts/gles.sh) gets the library that Flutter apps draw with.
 case "${1:-}" in
   use) has_script use use.sh; shift; exec "$ROOT/scripts/use.sh" "$ROOT" "${BASH_SOURCE[0]}" "$@" ;;
   # Saved launch options (docs/saved-options.md) and the Finder opener; both are run by scripts, not the launcher.
   config) shift; exec "$ROOT/scripts/launch-config.sh" "${APKSIM_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/apksim}" "$@" ;;
+  gles) has_script gles gles.sh; shift; exec "$ROOT/scripts/gles.sh" "$ROOT" "$@" ;;
   finder) has_script finder finder.sh; shift; exec "$ROOT/scripts/finder.sh" "${BASH_SOURCE[0]}" "$@" ;;
   # The browser engine of an instance's own browser (docs/internals/browser.md): downloaded when asked for.
   browser) has_script browser browser.sh; shift; exec "$ROOT/scripts/browser.sh" "$@" ;;
@@ -139,12 +141,13 @@ apk_cds_info() {
   APK_CDS_KEY="$s1${test:+-$s5}"
   APK_CDS_RT_STAT="$s2:$s3:$s4"
 }
-# Whether a build of APK_CDS_KEY failed with this runtime (ApkAot.markFailed): a first timeout does not count.
+# Whether a build of APK_CDS_KEY failed with this runtime (ApkAot.markFailed): a first timeout does not count, nor a
+# failure with another --gles or --skip-library than this launch has (CDS_GLES, CDS_SKIP), which the app may survive.
 apk_cds_failed() {
   local f="$STATE/cache/cds/$APK_CDS_KEY.failed" rt="" why=""
   [[ -f "$f" ]] || return 1
   { read -r rt; read -r why; } 2>/dev/null < "$f" || true
-  [[ "$rt" == "$APK_CDS_RT_STAT" && "$why" != timeout ]]
+  [[ "$rt" == "$APK_CDS_RT_STAT${CDS_GLES:+ gles}${CDS_SKIP:+ skip $CDS_SKIP}" && "$why" != timeout ]]
 }
 # The environment of an app's JVM: the variables below and no others of the launching shell's (a token exported there or in
 # a CI job, an agent's keys, a password manager's), since an app reads its process's whole environment: System.getenv,
@@ -294,6 +297,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim os [--control PORT|auto] APP.apk [APP.apk...]   several apps in one window: home, recents, switching
        apksim skin add|list|show|preview|remove|export   device skins (docs/skins.md)
        apksim devices [TEXT...] [--runnable] [--json] | show DEVICE | stats | update   real devices for --device
+       apksim map CRAWL_DIR [--site DIR|--file FILE.html]   a crawl's screens as a map in the browser (docs/app-map.md)
        apksim replay [--apk APK] [--live-network] [OPTIONS] BUNDLE.apkrec   a flight recording replayed (docs/replay.md)
        apksim rec secrets [on|off|list|forget ID|all]   passwords typed while recording kept apart, for replays
        apksim --prepare [--instrument TEST.apk] APP.apk   fill the APKs' caches and exit, running nothing (docs/parallel.md)
@@ -305,6 +309,7 @@ Usage: apksim [options] APP.apk      (or a set of splits: APP.apks, APP.xapk, AP
        apksim instance create APK [--device D] [--name N] | start|stop|delete ID | list | events
                                            saved instances, each with its own device, identity and data (docs/instances.md)
        apksim use [X.Y.Z|latest|default]   switch this Mac to a release, older or newer (a web app's pinned version)
+       apksim gles [status|install|remove]   the OpenGL ES library Flutter apps draw with on a Mac (ANGLE, from Google)
        apksim maestro APP.apk FLOW.yaml   run Maestro headless with cold restarts and clearState
        apksim compat [--json] APP.apk    check compatibility without launching the app
        apksim inspect [optional|on|off]    allow a web app's network inspector, and restart the beam agent
@@ -387,6 +392,8 @@ EOF
         while ((getline l < (dir "elf-missing")) > 0) { split(l, f, " "); lacks[f[1]] = substr(l, length(f[1]) + 2) }
         ncalled = 0; if ((getline l < (dir "elf-called")) > 0) ncalled = split(l, called, " ")
         if ((getline l < (dir "known-gaps")) > 0) gaps = l
+        # Native code wanted OpenGL ES, which this Mac has no library for: what to run, and not another engine.
+        if ((getline l < (dir "elf-gles")) > 0) gles = l
       }
       # A library'"'"'s unimplemented imports, twelve at most, once.
       function missing(e,   n, f, i, s) {
@@ -450,7 +457,8 @@ EOF
           if (ncalled) for (e in lacks) if (index(" " lacks[e] " ", " " called[1] " ")) missing(e)
         }
         if (gaps != "") print gaps
-        if (applib != "" && ncalled && hint != "") print hint
+        if (applib != "" && gles != "") print gles
+        else if (applib != "" && ncalled && hint != "") print hint
         printf "[apksim] the full report: %s\n", file
       }' "$2" >&2 2>/dev/null
     exit 0 ;;
@@ -475,6 +483,10 @@ EOF
   skin) SERVE=1; SKIN=1; shift ;;
   # The real devices --device knows, by maker, name or code (docs/internals/device-catalogue.md).
   devices) SERVE=1; DEVICES=1; shift ;;
+  # The app map (docs/app-map.md): a crawl's screens as one page in the browser, or a folder to host. A stdlib Python
+  # script; `map-images`, on a plain JVM below, makes its small pictures.
+  map) refuse_engine "$@"; shift; exec python3 "$ROOT/scripts/appmap.py" "$@" ;;
+  map-images) SERVE=1; MAPIMAGES=1; shift ;;
   # A browser session's app run on this Mac (docs/beam.md): serve in its loopback-only agent mode, same JVM below.
   # (The path it was run as, before links are followed: `apksim beam install` writes that into launchd's job, so a
   # Homebrew upgrade, which moves the install folder, leaves bin/apksim and the job working.)
@@ -512,18 +524,22 @@ if [[ "${1:-}" == --build-apk-aot ]]; then
     [[ "$root" == "$ROOT" && "$stat" == "$APK_CDS_RT_STAT" && "$cp" == "$CP" ]]
   }
   shift
-  CDS_BG="" CDS_WAIT_PID="" CDS_TEST=""
+  CDS_BG="" CDS_WAIT_PID="" CDS_TEST="" CDS_GLES="" CDS_SKIP=""
   while [[ $# -gt 1 ]]; do
     case "$1" in
       --background) CDS_BG=1; shift ;;
       --wait-pid) CDS_WAIT_PID="$2"; shift 2 ;;
       # The cache of a pair: the app's and its test APK's classes, for test processes (TestAot).
       --test) CDS_TEST="$2"; [[ "$2" == /* ]] || CDS_TEST="$PWD/${2#./}"; shift 2 ;;
+      # As the launch the cache is for: the recording runs the app, which may crash without them.
+      --gles) [[ "$2" == on || "$2" == off ]] || no_apk_aot 2 "--gles takes on or off"
+        CDS_GLES=""; [[ "$2" == off ]] || CDS_GLES=1; shift 2 ;;
+      --skip-library) CDS_SKIP="${CDS_SKIP:+$CDS_SKIP,}$2"; shift 2 ;;
       *) break ;;
     esac
   done
   CDS_APK="${1:-}"
-  [[ -n "$CDS_APK" ]] || { echo "usage: apksim --build-apk-aot [--background] [--wait-pid PID] [--test TEST.apk] APK" >&2; exit 2; }
+  [[ -n "$CDS_APK" ]] || { echo "usage: apksim --build-apk-aot [--background] [--wait-pid PID] [--test TEST.apk] [--gles on|off] [--skip-library NAME] APK" >&2; exit 2; }
   [[ "$CDS_APK" == /* ]] || CDS_APK="$PWD/${CDS_APK#./}"
   [[ -f "$CDS_APK" ]] || no_apk_aot 2 "there is no APK $CDS_APK"
   [[ "$CDS_APK" == *.apk ]] || no_apk_aot 2 "not an .apk file: $CDS_APK"
@@ -573,7 +589,8 @@ if [[ "${1:-}" == --build-apk-aot ]]; then
   "${PRIO[@]+"${PRIO[@]}"}" "$JAVA" -XX:+UseSerialGC -Xmx2g -XX:TieredStopAtLevel=1 -Djava.awt.headless=true \
     -Drobolectric.dependency.dir="$LIBS" \
     -Dapksim.root="$ROOT" -Dapksim.cacheRoot="$STATE/cache" -Dapksim.runtime="$ROOT/work/runtime" \
-    -Dapksim.apkAot=true -Dapksim.quiet=true -cp "$CP" dev.apksim.ApkAot \
+    -Dapksim.apkAot=true -Dapksim.quiet=true ${CDS_GLES:+-Dapksim.gles=true} \
+    ${CDS_SKIP:+"-Dapksim.skipLibraries=$CDS_SKIP"} -cp "$CP" dev.apksim.ApkAot \
     "$CDS_APK" "$CDS_DIR" "$APK_CDS_KEY" "$ROOT" "$STATE" "$APK_CDS_RT_STAT" "$CP" ${CDS_TEST:+"$CDS_TEST"} || true
   # Not by its status: it says why it built nothing and ends with 0 then.
   apk_aot_current || no_apk_aot 1 "no startup cache was built for $CDS_APK (above)"
@@ -1191,7 +1208,11 @@ if [[ -z "${STANDBY_SOCK:-}" ]]; then
   if [[ -n "${NO_RELAUNCH:-}" ]]; then EXTRA+=("-Dapksim.relaunch=off")
   elif [[ "${APKSIM_RELAUNCH:-}" == session ]]; then EXTRA+=("-Dapksim.relaunch=session"); fi
   RESTART_RE='^[a-z0-9=;:.-]+$'  # (no {1,400}: macOS's bash takes a repeat count up to 255)
-  if [[ "${APKSIM_RESTART:-}" =~ $RESTART_RE && ${#APKSIM_RESTART} -le 400 ]]; then EXTRA+=("-Dapksim.restart=$APKSIM_RESTART"); fi
+  if [[ "${APKSIM_RESTART:-}" =~ $RESTART_RE && ${#APKSIM_RESTART} -le 400 ]]; then
+    EXTRA+=("-Dapksim.restart=$APKSIM_RESTART")
+    # `adb install` put another build in place (Updates.java): not with the startup cache of the launch's own APK.
+    if [[ "$APKSIM_RESTART" == *update=* ]]; then APK_AOT_OFF=1; fi
+  fi
 fi
 [[ -n "${RECORD_MODE:-}" && -z "${RECORD_DIR:-}" ]] && { echo "--record needs --record-dir DIR" >&2; exit 2; }
 if [[ -n "${AVD_NAME:-}" ]]; then
@@ -1227,7 +1248,7 @@ fi
 # What the warm-launch client keeps for a cold fallback (it is alive, and in `ps`, as long as the app runs): the
 # arguments with each --header pair taken out and the headers file named once instead.
 CLIENT_ARGS=(); PREV=""
-for a in "${ORIG[@]}"; do
+for a in ${ORIG[@]+"${ORIG[@]}"}; do
   if [[ "$a" == --header || "$a" == --header-file ]]; then PREV="$a"; continue; fi
   if [[ "$PREV" == --header || "$PREV" == --header-file ]]; then PREV=""; continue; fi
   CLIENT_ARGS+=("$a"); PREV="$a"
@@ -1237,7 +1258,7 @@ done
 # --header's or --env's value is left out (it can be a credential: repro.sh is uploaded with CI artifacts).
 if [[ -n "${BUNDLES:-}" ]]; then
   REDACTED=(); PREV=""
-  for a in "${ORIG[@]}"; do
+  for a in ${ORIG[@]+"${ORIG[@]}"}; do
     if [[ "$PREV" == --header ]]; then REDACTED+=("${a%%:*}: REDACTED")
     elif [[ "$PREV" == --header-file ]]; then REDACTED+=("REDACTED")
     elif [[ "$PREV" == --env && "$a" == *=* ]]; then REDACTED+=("${a%%=*}=REDACTED")
@@ -1249,30 +1270,38 @@ if [[ -n "${BUNDLES:-}" ]]; then
 fi
 # Always passed: a standby keeps the properties it booted with, and this launch's must replace them.
 EXTRA+=("-Dapksim.window=${WINDOW_MODE:-${APKSIM_WINDOW:-canvas}}")
-# Label the caller here, before a warm launch changes processes. Pass only a short hint from an agent's ID.
-OWNER="${APKSIM_OWNER:-}"
+# Name the caller here, before a warm launch changes processes. The label has only the end of an agent's ID.
+OWNER="${APKSIM_OWNER:-}" HARNESS="" AGENT="" AGENT_SESSION="" AGENT_HOME=""
 if [[ -n "${APKSIM_BEAM_SANDBOX:-}" ]]; then OWNER=""
-elif [[ -z "$OWNER" ]]; then
-  THREAD="${T3CODE_THREAD_ID:-}"
+else
   if [[ -n "${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}" ]]; then
-    OWNER=Codex; THREAD="${THREAD:-${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}}"
+    AGENT=Codex; AGENT_SESSION="${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}}"; AGENT_HOME="${CODEX_HOME:-${HOME:-}/.codex}"
   elif [[ -n "${CLAUDECODE:-${CLAUDE_CODE_SESSION_ID:-}}" ]]; then
-    OWNER="Claude Code"; THREAD="${THREAD:-${CLAUDE_CODE_SESSION_ID:-}}"
-  elif [[ -n "${CURSOR_AGENT:-}" ]]; then OWNER=Cursor
+    AGENT="Claude Code"; AGENT_SESSION="${CLAUDE_CODE_SESSION_ID:-}"; AGENT_HOME="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}"
+  elif [[ -n "${CURSOR_AGENT:-}" ]]; then AGENT=Cursor
   fi
-  if [[ -n "${T3CODE_THREAD_ID:-}" ]]; then OWNER="T3 Code${OWNER:+ / $OWNER}"; fi
-  if [[ "$THREAD" =~ ^[a-zA-Z0-9_-]{8,}$ ]]; then OWNER="$OWNER #${THREAD: -8}"; fi
-  OWNER="${OWNER:-Local}"
+  [[ -n "${T3CODE_THREAD_ID:-}" ]] && HARNESS="T3 Code"
+  if [[ -z "$OWNER" ]]; then
+    OWNER="$HARNESS${HARNESS:+${AGENT:+ / }}$AGENT"; THREAD="${T3CODE_THREAD_ID:-$AGENT_SESSION}"
+    if [[ "$THREAD" =~ ^[a-zA-Z0-9_-]{8,}$ ]]; then OWNER="$OWNER #${THREAD: -8}"; fi
+    OWNER="${OWNER:-Local}"
+  fi
 fi
 OWNER=${OWNER//[[:cntrl:]]/ }
-EXTRA+=("-Dapksim.owner=${OWNER:0:64}")
+EXTRA+=("-Dapksim.owner=${OWNER:0:64}" "-Dapksim.harness=$HARNESS" "-Dapksim.agent=$AGENT")
+# The whole session ID, with where the agent keeps its sessions, goes only to an instance with a row in the menu: it
+# looks up the session's name and model there (native/agentsession.m). A test run has one only with a --window typed.
+if [[ "$OS" != Darwin || -n "${TEST_RUN:-}" && -z "$TYPED_WINDOW" || "${WINDOW_MODE:-${APKSIM_WINDOW:-canvas}}" != canvas || " ${EXTRA[*]} " == *" -Dapksim.headless=true "* ]]; then
+  AGENT_SESSION="" AGENT_HOME=""
+fi
+EXTRA+=("-Dapksim.agentSession=$AGENT_SESSION" "-Dapksim.agentHome=$AGENT_HOME")
 # The launch chooses the audio shim, even when a standby inherited a different environment.
 if [[ "$OS" == Darwin ]]; then
   [[ "${APKSIM_AAUDIO:-0}" == 1 ]] && EXTRA+=("-Dapksim.aaudio=true") || EXTRA+=("-Dapksim.aaudio=false")
 fi
 # Where a GLES library may be (Gl.libraryDir): the launch's own environment, not the one its standby was started with.
 [[ " ${EXTRA[*]+"${EXTRA[*]}"} " == *" -Dapksim.gles.dir="* ]] || EXTRA+=("-Dapksim.gles.dir=${APKSIM_GLES_DIR:-}")
-EXTRA+=("-Dapksim.gles.sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}")
+EXTRA+=("-Dapksim.gles.sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" "-Dapksim.gles.installed=$VERSIONS/gles")
 # Always pass the preview policy, even on a warm hand-off from a caller with a different setting.
 EXTRA+=("-Dapksim.canvasPreview=${APKSIM_CANVAS_PREVIEW:-local}")
 # A test run is headless; a --window typed on the command line (not APKSIM_WINDOW or a saved option) shows its screen in a
@@ -1359,7 +1388,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
     case "$e" in
       -Dapksim.activity=*|-Dapksim.noActivity=*|-Dapksim.peer.*|-Dapksim.screenshot=*|-Dapksim.exitAfterFirstFrame=*|-Dapksim.control=*|-Dapksim.controlBind=*|-Dapksim.controlTokenFile=*|-Dapksim.adb=*|-Dapksim.adbServerPort=*|-Dapksim.consoleTokenFile=*|-Dapksim.avdName=*|-Dapksim.avdPath=*|-Dapksim.avdWipe=*) ;;
       -Dapksim.device=*|-Dapksim.fold=*|-Dapksim.deviceKind=*|-Dapksim.skinShape=*|-Dapksim.skin=*|-Dapksim.skinsDir=*|-Dapksim.skinsShared=*|-Dapksim.appearance=*|-Dapksim.locale=*|-Dapksim.timezone=*|-Dapksim.fontScale=*|-Dapksim.permissions=*|-Dapksim.clock=*) ;;
-      -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.aaudio=*|-Dapksim.gles.dir=*|-Dapksim.gles.sdk=*|-Dapksim.nativeFallthrough=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
+      -Dapksim.serial=*|-Dapksim.features=*|-Dapksim.skipLibraries=*|-Dapksim.moveSharedData=*|-Dapksim.aaudio=*|-Dapksim.gles.dir=*|-Dapksim.gles.sdk=*|-Dapksim.gles.installed=*|-Dapksim.nativeFallthrough=*|-Dapksim.build.*|-Dapksim.bluetooth=*|-Dapksim.wifi=*|-Dapksim.cellular=*|-Dapksim.wifiSignal=*|-Dapksim.sensors=*|-Dapksim.location=*|-Dapksim.sysfs.*|-Dapksim.ble.*|-Dapksim.health.*|-Dapksim.camera=*|-Dapksim.cameraSizes=*|-Dapksim.setting.*) ;;
       # Seeds and broadcasts travel twice in the hand-off's argv (macOS limits it): large ones launch cold.
       -Dapksim.sdcard.*|-Dapksim.dataFile.*|-Dapksim.broadcast.*) SDCARD_BYTES=$((${SDCARD_BYTES:-0} + ${#e})); ((SDCARD_BYTES <= 49152)) || { WARM_OK=""; COLD_OPT="seeds and broadcasts over 48 KB"; } ;;
       -Dapksim.timeout=*|-Dapksim.anrTimeout=*|-Dapksim.maxFps=*|-Dapksim.video=*|-Dapksim.audio=*|-Dapksim.animScale=*|-Dapksim.tabRelay=*|-Dapksim.linksToTab=*|-Dapksim.forwardLink=*|-Dapksim.browser.proxy=*) ;;
@@ -1368,7 +1397,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.trace=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;
       -Dapksim.trace.*) ;;
       -Dapksim.replay.out=*) [[ "${e#*=}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="$e (outside the state folder)"; } ;;  # a standby's sandbox writes only under STATE
-      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.windowCascade=*|-Dapksim.lockDisplay=*|-Dapksim.window=*|-Dapksim.owner=*|-Dapksim.canvasPreview=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*|-Dapksim.dataSlot=*) ;;
+      -Dapksim.biometricsEnrolled=*|-Dapksim.biometricsAutoMatch=*|-Dapksim.softKeyboard=*|-Dapksim.statusBar=*|-Dapksim.navBar=*|-Dapksim.windowX=*|-Dapksim.windowCascade=*|-Dapksim.lockDisplay=*|-Dapksim.window=*|-Dapksim.owner=*|-Dapksim.harness=*|-Dapksim.agent=*|-Dapksim.agentSession=*|-Dapksim.agentHome=*|-Dapksim.canvasPreview=*|-Dapksim.floatOnTop=*|-Dapksim.headless=*|-Dapksim.fresh=*|-Dapksim.relaunch=*|-Dapksim.restart=*|-Dapksim.logcat=*|-Dapksim.noAutofill=*|-Dapksim.dataSlots=*|-Dapksim.dataSlot=*) ;;
       -Dapksim.timing=*|-Dapksim.noBoost=*|-Dapksim.profile=*|-Dapksim.profile.*|-Dapksim.jfr=*|-Dapksim.quiet=*|-Dapksim.traceExit=*|-Dapksim.crashes=*|-Dapksim.crashTest.*|-Dapksim.providerFailures=*) ;;
       # Not java.net.preferIPv4Stack: the JDK reads it once at JVM start, so a standby would ignore it (a beamed
       # instance's own `=true` is its standby's, from the beam profile below, when that JVM starts).
@@ -1380,7 +1409,7 @@ if [[ -n "$STANDBY_ON" && -x "$CLIENT" && -z "${APKSIM_NOCACHE:-}" && -z "${APKS
       -Dapksim.networkUnmatched=fetch:*) [[ "${e#*=fetch:}" == "$STATE"/* ]] || { WARM_OK=""; COLD_OPT="--network-unmatched fetch: (its file is outside the state folder)"; } ;;
       -Dapksim.networkIgnoreQuery=*|-Dapksim.networkIgnoreHeader=*|-Dapksim.networkUnmatched=*|-Dapksim.networkLoose=*) ;;
       # Class probes and resource hits (crawl.py --record-deps): Probes.reload reads them as the standby takes the launch.
-      -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbys=*|-Dapksim.standbyRefill=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.prewarmShaders=*|-Dapksim.agslCpu=*|-Dapksim.agslCpu.log=*|-Dapksim.lazyRaster=*|-Dapksim.caretBlink=*) ;;
+      -Dapksim.deps=*|-Dapksim.deps.packages=*|-Dapksim.standbys=*|-Dapksim.standbyRefill=*|-Dapksim.standbySpawnDelayMs=*|-Dapksim.standbyJitIdle=*|-Dapksim.fastTransitions=*|-Dapksim.prewarmShaders=*|-Dapksim.shaderCache=*|-Dapksim.agslCpu=*|-Dapksim.agslCpu.log=*|-Dapksim.lazyRaster=*|-Dapksim.caretBlink=*) ;;
       -Dapksim.networkReplayTiming=*|-Dapksim.networkReplayMark=*|-Dapksim.networkHost=*|-Dapksim.networkTrust=*|-Dapksim.networkTrace=*|-Dapksim.networkInspect=*|-Dapksim.networkInspectRules=*|-Dapksim.uiInspect=*) ;;
       *) WARM_OK=""; COLD_OPT="the option ${e%%=*}" ;;
     esac
@@ -1429,6 +1458,9 @@ fi
 if [[ -n "${RECSECRETS:-}" ]]; then
   exec "$JAVA" -XX:+UseSerialGC -Xmx256m -XX:TieredStopAtLevel=1 -Dapksim.state="$STATE" -Dapksim.secrets.dir="$HOME/.apksim-secrets" \
     -cp "$ROOT/work/apksim.jar" dev.apksim.Secrets "$@"
+fi
+if [[ -n "${MAPIMAGES:-}" ]]; then
+  exec "$JAVA" -XX:+UseSerialGC -Xmx1g -Djava.awt.headless=true -cp "$ROOT/work/apksim.jar" dev.apksim.serve.MapImages "$@"
 fi
 if [[ -n "${TRACEVIEW:-}" ]]; then
   exec "$JAVA" -XX:+UseSerialGC -Xmx256m -XX:TieredStopAtLevel=1 -cp "$ROOT/work/apksim.jar" dev.apksim.serve.TraceView "$@"
@@ -1662,6 +1694,8 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     # process's scratch (a path's metadata only: resolving the APK's path stats the folders above it). Of the caches
     # only the framework's inflated resource table (cache/framework, MappedResources), to map it: public data that
     # other launches wrote and this one cannot.
+    # And the two files of the OpenGL ES library, wherever Gl.libraryDir may find it: a Flutter app draws with nothing
+    # else. The one `apksim gles install` makes is named before it is there, as a standby keeps the profile it started with.
     # Network: what the Mac reaches over IPv4, but not loopback (other instances' control ports, the agent) and no
     # IPv6, through which ::ffff:127.0.0.1 reaches loopback past the rule (the JVM is told to use IPv4 sockets); no
     # local socket but the resolver's and syslog's (not ssh-agent's, a container engine's or a standby's).
@@ -1685,6 +1719,12 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     BEAM_LB_RULES=""
     for P in ${APKSIM_BEAM_LOOPBACK//,/ }; do BEAM_LB_RULES="$BEAM_LB_RULES(allow network-outbound (remote tcp4 \"localhost:$P\"))
 "; done
+    GLES_FILES=" (literal \"$RH/.apksim-versions/gles/libEGL.dylib\") (literal \"$RH/.apksim-versions/gles/libGLESv2.dylib\")"
+    for P in "${APKSIM_GLES_DIR:-}" "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/nonexistent}}/emulator/lib64/gles_angle" "$HOME/Library/Android/sdk/emulator/lib64/gles_angle"; do
+      [[ -n "$P" && -d "$P" && "$P" != *[\"\\]* ]] || continue
+      P="$(cd "$P" 2>/dev/null && pwd -P)" || continue
+      GLES_FILES="$GLES_FILES (literal \"$P/libEGL.dylib\") (literal \"$P/libGLESv2.dylib\")"
+    done
     mkdir -p "$STATE/beam/out" "$STATE/cache/data"  # made here: the instance may make only what is inside them
     PROFILE="$PROFILE
 (deny file-write*)
@@ -1695,7 +1735,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
 (deny file-read* (subpath \"$RH\"))
 (allow file-read-metadata (subpath \"$RH\"))
 (deny file-read* file-write* (literal \"/dev/tty\") (regex #\"^/dev/ttys[0-9]+\$\"))
-(allow file-read* (subpath \"$RR\") (subpath \"$RL\") (subpath \"$RJ\") (subpath \"$RS\"))
+(allow file-read* (subpath \"$RR\") (subpath \"$RL\") (subpath \"$RJ\") (subpath \"$RS\")${GLES_FILES})
 (deny file-read* (subpath \"$RS/autofill\") (subpath \"$RS/browser\") (subpath \"$RS/beam\") (subpath \"$RS/serve\") (subpath \"$RS/screenshots\") (subpath \"$RS/cache\") (subpath \"$RS/tmp\") (subpath \"$RS/instances\")
   (subpath \"$RW/autofill\") (subpath \"$RW/browser\") (subpath \"$RW/beam\") (subpath \"$RW/serve\") (subpath \"$RW/screenshots\") (subpath \"$RW/cache\") (subpath \"$RW/tmp\") (subpath \"$RW/instances\"))
 (allow file-read* (subpath \"$RS/beam/uploads\") (subpath \"$RS/beam/cache\") (subpath \"$RS/beam/out/$$\") (subpath \"$RS/tmp/$$\") (regex #\"$SLOTS\")
@@ -1708,6 +1748,7 @@ ${BEAM_LB_RULES}(deny network-outbound (remote unix-socket))
 (deny signal)
 (allow signal (target self))
 (deny file-read* (regex #\"/dev[.]apksim[.]canvas[.]2$\"))
+(deny mach-lookup (global-name-regex #\"^dev[.]apksim[.]canvas[.]\"))
 (deny mach-lookup (global-name \"com.apple.pasteboard.1\"))"
     EXTRA+=("-Djava.net.preferIPv4Stack=true")
     # Its crash report where it may write (its scratch), for the agent to summarise (Session.beamHsErr).
@@ -1761,7 +1802,12 @@ if [[ "$OS" == Darwin && -n "${NO_NET:-}" && -z "${NO_SANDBOX:-}" ]]; then
   # And its getLocalHost() is loopback (NetResolver).
   EXTRA+=("-Dapksim.noCurl=true" "-Dapksim.loopbackOnly=true")
 fi
-if [[ -n "$PRELOAD" && "$OS" == Darwin ]]; then ENVP=(/usr/bin/env "DYLD_INSERT_LIBRARIES=$PRELOAD")
+if [[ -n "$PRELOAD" && "$OS" == Darwin ]]; then
+  # libdevicepaths makes tmpfile streams beside java.io.tmpdir's other files, writable even in the beam sandbox.
+  # Keep the path valid across chdir, including a standby taking a launch from another directory.
+  TMPFILE_DIR="$STATE/tmp/$$"
+  [[ "$TMPFILE_DIR" == /* ]] || TMPFILE_DIR="$PWD/$TMPFILE_DIR"
+  ENVP=(/usr/bin/env "DYLD_INSERT_LIBRARIES=$PRELOAD" "APKSIM_TMPFILE_DIR=$TMPFILE_DIR")
 elif [[ -n "$PRELOAD" ]]; then
   OLD_PRELOAD=""
   IFS=: read -r -a PRE_PARTS <<< "${LD_PRELOAD:-}"
@@ -1823,7 +1869,7 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
         && -z "${APKSIM_BEAM_SANDBOX:-}" && ( -z "${USER_JVM:-}" || -n "${TEST_RUN:-}" && -z "${TEST_JVM:-}" ) && -z "${APK_AOT_OFF:-}" \
         && "${APKSIM_AOT_RELOCATE:-}" != 1 && "${APKSIM_FLAT_FRAMEWORK:-1}" != 0 \
         && "$APK" == *.apk && -f "$APK" ]]; then
-    APK_AOT_OK=1 FILL="" WORKER="" LISTING=""
+    APK_AOT_OK=1 FILL="" WORKER="" LISTING="" CDS_GLES="" CDS_SKIP="${SKIP_LIBS:-}"
     for e in "${EXTRA[@]+"${EXTRA[@]}"}"; do
       case "$e" in
         -Dapksim.deps=*|-Dapksim.debugInfo=*|-Dapksim.coverage=*|-Dapksim.peephole=*|-Dapksim.stripKotlinMetadata=*|-Dapksim.classCache=false|-Dapksim.debugTypes=*|-Djava.system.class.loader=*)
@@ -1831,6 +1877,8 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
         -Dapksim.prepare=true) FILL=1 ;;
         -Dapksim.testWorker=true) WORKER=1 ;;
         -Dapksim.instrument.log=true) LISTING=1 ;;
+        -Dapksim.gles=true) CDS_GLES=1 ;;
+        -Dapksim.gles=false) CDS_GLES="" ;;
       esac
     done
     # A process that only fills the APKs' caches (--prepare) runs no app code: nothing for an app's cache to give.
@@ -1876,6 +1924,8 @@ elif [[ "$AOT_ROOT" == "$ROOT" ]]; then
           if mkdir -p "$CDS_DIR" 2>/dev/null; then
             [[ -L "$CDS_DIR/build.log" ]] && rm -f "$CDS_DIR/build.log"
             if [[ -n "${TEST_RUN:-}" ]]; then CDS_ARGS=(--test "$TEST_APK"); else CDS_ARGS=(--wait-pid $$); fi
+            [[ -z "$CDS_GLES" ]] || CDS_ARGS+=(--gles on)
+            [[ -z "$CDS_SKIP" ]] || CDS_ARGS+=(--skip-library "$CDS_SKIP")
             APKSIM_SANDBOXED= "$CLIENT" detach "$CDS_DIR/build.log" "$ROOT/apksim" --build-apk-aot --background "${CDS_ARGS[@]}" "$APK" 2>/dev/null || true
           fi
         fi
@@ -1917,6 +1967,9 @@ if [[ "$OS" == Darwin ]]; then export MallocSpaceEfficient="${MallocSpaceEfficie
 # `--jvm -XX:TrimNativeHeapInterval=0` turns it off.
 MALLOC_TRIM=()
 if [[ "$OS" == Linux ]]; then MALLOC_TRIM=(-XX:TrimNativeHeapInterval=5000); fi
+# The shaders Mesa compiles for GLES (the image's software renderer), kept with apksim's other caches, so that a volume on
+# the cache folder keeps them: at home, its default, a container loses them. Its own size limit and locks hold.
+if [[ "$OS" == Linux ]]; then export MESA_SHADER_CACHE_DIR="${MESA_SHADER_CACHE_DIR:-$STATE/cache/shaders}"; fi
 # UseCompressedOops, said explicitly: the JVM's default maximum heap is a quarter of the machine's memory, and past
 # ~30 GB of it (a Mac or a host with 128 GB or more) the JVM turns compressed pointers off, which the startup cache
 # was built with, and then refuses the cache ("CDS will be disabled"): a cold first frame of 3.6 s without this
@@ -1955,6 +2008,9 @@ else
   # this the JVM warns about a dynamically loaded agent on stderr. It changes nothing else (the startup cache still maps).
   EXTRA=(-XX:+EnableDynamicAgentLoading "${EXTRA[@]+"${EXTRA[@]}"}")
 fi
+# A WebView's pages load in processes outside this one's sandbox: what is let through to them is dev.apksim.webview.Mac's to know.
+# Not in EXTRA above, where it would make the launch cold: a standby with --no-network was started here with it.
+[[ -n "${NO_NET:-}" ]] && EXTRA+=("-Dapksim.noNetwork=true")
 exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE[@]+"${NOCORE[@]}"}" "${CRASHREPORT[@]+"${CRASHREPORT[@]}"}" \
   -XX:+UnlockDiagnosticVMOptions -XX:+UseSerialGC -XX:+UseCompressedOops "${HEAP_FLAGS[@]}" -XX:-BytecodeVerificationRemote -XX:+AllowParallelDefineClass \
   --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED \
@@ -1962,7 +2018,7 @@ exec "${SANDBOX[@]+"${SANDBOX[@]}"}" "${ENVP[@]+"${ENVP[@]}"}" "$JAVA" "${NOCORE
   --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED \
   --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-opens=java.base/jdk.internal.access=ALL-UNNAMED \
   --add-opens=java.base/jdk.internal.loader=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED \
-  --add-opens=java.base/sun.net.www.protocol.jar=ALL-UNNAMED \
+  --add-opens=java.base/sun.net.www.protocol.jar=ALL-UNNAMED --add-exports=java.base/sun.nio=ALL-UNNAMED \
   --enable-native-access=ALL-UNNAMED \
   -Drobolectric.offline=true -Drobolectric.dependency.dir="$LIBS" -Drobolectric.enabledSdks=37 -Drobolectric.pixelCopyRenderMode=hardware \
   -Djava.io.tmpdir="$STATE/tmp/$$" -Dapksim.root="$ROOT" -Dapksim.cacheRoot="$STATE/cache" -Dapksim.runtime="$ROOT/work/runtime" "${AOT[@]+"${AOT[@]}"}" "${JIT[@]+"${JIT[@]}"}" \

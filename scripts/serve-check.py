@@ -544,6 +544,7 @@ def main():
     s.after(["touch down 720 1690", "touch up 720 1690"], 1.0)
     n0, t_sh = len(s.frames), time.time()
     s.pump(3)
+    s.pump(9, until=lambda: len(s.frames) - n0 >= 3)  # a busy CI runner's CPU draws one a second, or fewer
     shader = s.frames[n0:]
     shader_fps = len(shader) / (time.time() - t_sh)
     shader_kb = sum(f[3] for f in shader) / max(1, len(shader)) / 1024
@@ -819,6 +820,7 @@ def check_h264(url, token, app, a):
     s.after(["touch down 720 1690", "touch up 720 1690"], 1.0)
     n0, t_sh = len(s.frames), time.time()
     s.pump(3)
+    s.pump(9, until=lambda: len(s.frames) - n0 >= 3)  # a busy CI runner's CPU draws one a second, or fewer
     shader = s.frames[n0:]
     shader_s = time.time() - t_sh
     shader_mb_s = sum(f[3] for f in shader) / shader_s / 1e6
@@ -973,10 +975,12 @@ def session_state(url, token, sid):
 
 
 def arm_hold(s):
-    """Sends `hold`; the server's answer (the `d {"hold": ...}` message), or None."""
+    """Sends `hold`; the server's answer (the `d {"hold": ...}` message), or None. Only what comes after it counts: an
+    earlier answer (`hold off`'s) is still in texts, and any other message that arrived first ended the wait with that one."""
+    n = len(s.texts)
     s.ws.send("hold")
-    s.pump(5, until=lambda: any(t.startswith('d {"hold"') for t in s.texts))
-    return next((json.loads(t[2:]) for t in reversed(s.texts) if t.startswith('d {"hold"')), None)
+    s.pump(5, until=lambda: any(t.startswith('d {"hold"') for t in s.texts[n:]))
+    return next((json.loads(t[2:]) for t in s.texts[n:] if t.startswith('d {"hold"')), None)
 
 
 def close_ws(s):

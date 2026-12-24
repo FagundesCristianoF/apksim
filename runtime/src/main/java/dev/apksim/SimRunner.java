@@ -116,8 +116,29 @@ public class SimRunner extends RobolectricTestRunner {
     }
   }
 
+  private static int made;
+
+  /** How many were made so far: whether a runner built on others brings test environments of its own (SimRunnerBuilder). */
+  static synchronized int made() {
+    return made;
+  }
+
   public SimRunner(Class<?> c) throws InitializationError {
     super(c, INJECTOR);
+    synchronized (SimRunner.class) {
+      made++;
+    }
+  }
+
+  @Override
+  public void run(org.junit.runner.notification.RunNotifier notifier) {
+    if (SimForeignRunner.inside()) SimForeignRunner.runHere(this, notifier);
+    else super.run(notifier);
+  }
+
+  /** The class whose tests this runs. */
+  Class<?> testedClass() {
+    return getTestClass().getJavaClass();
   }
 
   /**
@@ -349,6 +370,7 @@ public class SimRunner extends RobolectricTestRunner {
       DeviceIdentity.beforeApplication();
       Device.configured = false;
       DeviceSettings.seed();
+      AdbServer.loaded();  // `adb install` of this build over another one: its answer, before the app's own code
       try {
         super.setUpApplicationState(testName, forLaunch(config), manifest);
       } catch (Throwable crash) {
@@ -374,6 +396,7 @@ public class SimRunner extends RobolectricTestRunner {
       SystemLimits.applicationStarted();
       AppCallbacks.carryOver(RuntimeEnvironment.getApplication());  // its startup is over: what it replaced goes
       DisplayPixels.setQualifiers(System.getProperty("apksim.qualifiers"), Device.current().widthPx(), Device.current().heightPx());
+      DeviceControls.naturalRotation(RuntimeEnvironment.getApplication(), 0);
       Device.configured = true;
       SlotDevice.afterTestQualifiers();  // that reset a --setting system:font_scale onCreate had seen
       SystemBars.testSetUp();  // no system bars, as before, unless --status-bar/--nav-bar ask for them
@@ -487,6 +510,7 @@ public class SimRunner extends RobolectricTestRunner {
       if (isLoaded(loader, "dev.apksim.ShadowSimJobScheduler")) ShadowSimJobScheduler.reset();
       if (isLoaded(loader, "dev.apksim.web.WebEngine")) dev.apksim.web.WebShadows.resetEngine();
       if (isLoaded(loader, "dev.apksim.ShadowSimCookieManager")) ShadowSimCookieManager.reset();
+      if (isLoaded(loader, "dev.apksim.webview.Mac")) dev.apksim.webview.Mac.reset();
       if (isLoaded(loader, "dev.apksim.ShadowSimParcel")) ShadowSimParcel.resetSim();
       if (isLoaded(loader, "dev.apksim.Sensors")) Sensors.reset();
       if (isLoaded(loader, "dev.apksim.Fold")) Fold.set(null);
@@ -541,7 +565,7 @@ public class SimRunner extends RobolectricTestRunner {
   protected void afterTest(FrameworkMethod method, java.lang.reflect.Method bootstrappedMethod) {
     try {
       if (TestActivities.testRun()) {
-        SystemLimits.testClass(getTestClass().getJavaClass());
+        SystemLimits.testClass(testedClass());
         TestActivities.finishLeftOpen();
       }
     } finally {
@@ -569,6 +593,28 @@ public class SimRunner extends RobolectricTestRunner {
   private static void addLazyShadows(org.robolectric.internal.bytecode.ShadowMap.Builder builder) {
     for (String[] s : BASE_SHADOWS) {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, s[0], s[1], "1".equals(s[2]));
+    }
+    // One engine draws this process's WebView pages, never both (docs/internals/browser.md "WebView", webview.md).
+    if (WebViews.webKit()) {
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
+          "dev.apksim.webview.WebViewShadows$ShadowSimWebView", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebViewFactory",
+          "dev.apksim.webview.WebViewShadows$ShadowSimWebViewFactory", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebSettings",
+          "dev.apksim.webview.WebViewShadows$ShadowSimWebSettings", false);
+    } else {
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
+          "dev.apksim.web.WebShadows$ShadowSimWebView", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebViewFactory",
+          "dev.apksim.web.WebShadows$ShadowSimWebViewFactory", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebStorage",
+          "dev.apksim.web.WebShadows$ShadowPlainWebStorage", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebSettings",
+          "dev.apksim.web.WebShadows$ShadowPlainWebSettings", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.JsResult",
+          "dev.apksim.web.WebShadows$ShadowPlainJsResult", false);
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.JsPromptResult",
+          "dev.apksim.web.WebShadows$ShadowPlainJsPromptResult", false);
     }
     boolean testRun = System.getProperty("apksim.instrument") != null;
     boolean realTimeClock = Boolean.getBoolean("apksim.realtimeClock");
@@ -645,8 +691,11 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.opengl.GLES30", "dev.apksim.gl.ShadowSimGLES30", "0"},
       {"android.opengl.EGL14", "dev.apksim.gl.ShadowSimEGL14", "0"},
       {"android.opengl.GLUtils", "dev.apksim.gl.ShadowSimGLUtils", "0"},
+      {"android.opengl.EGLExt", "dev.apksim.gl.ShadowSimEGL14$Extensions", "0"},
       {"com.android.internal.policy.DecorView", "dev.apksim.TestActivities$ShadowSimDecorView", "0"},
+      {"android.widget.PopupWindow$PopupDecorView", "dev.apksim.TestActivities$ShadowSimPopupDecorView", "0"},
       {"android.app.Instrumentation", "dev.apksim.TestActivities$ShadowSimInstrumentation", "0"},
+      {"android.app.Instrumentation$ActivityMonitor", "dev.apksim.TestActivities$ShadowSimActivityMonitor", "0"},
       {"android.app.Application", "dev.apksim.AppCallbacks$ShadowSimApplication", "0"},
       {"android.view.TextureView", "dev.apksim.video.ShadowSimTextureView", "0"},
       {"android.view.SurfaceView", "dev.apksim.video.ShadowSimSurfaceView", "0"},
@@ -666,6 +715,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.media.MediaScannerConnection", "dev.apksim.ShadowSimMediaScannerConnection", "0"},
       {"android.media.MediaPlayer", "dev.apksim.video.ShadowSimMediaPlayer", "0"},
       {"android.provider.MediaStore$Images$Media", "dev.apksim.ShadowSimImagesMedia", "0"},
+      {"android.provider.DocumentsProvider", "dev.apksim.ShadowSimDocumentsProvider", "0"},
       {"android.os.Environment", "dev.apksim.ShadowSimEnvironment", "0"},
       {"android.os.storage.StorageManager", "dev.apksim.ShadowSimStorageManager", "0"},
       {"android.media.AudioTrack", "dev.apksim.video.ShadowSimAudioTrack", "0"},
@@ -680,6 +730,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.system.Os", "dev.apksim.LocalSockets$ShadowSimOs", "0"},
       {"android.os.SharedMemory", "dev.apksim.ShadowSimSharedMemory", "0"},
       {"android.os.Parcel", "dev.apksim.ShadowSimParcel", "0"},
+      {"android.database.CursorWindow", "dev.apksim.ShadowSimCursorWindow", "1"},
       {"android.os.ParcelFileDescriptor", "dev.apksim.LocalSockets$ShadowSimParcelFileDescriptor", "0"},
       {"android.net.ssl.SSLSockets", "dev.apksim.ShadowSimSSLSockets", "0"},
       {"android.net.SSLCertificateSocketFactory", "dev.apksim.ShadowSimSSLCertificateSocketFactory", "0"},
@@ -709,6 +760,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.graphics.BaseRecordingCanvas", "dev.apksim.gpu.ShadowGpuRecordingCanvas", "1"},
       {"android.graphics.RecordingCanvas", "dev.apksim.gpu.ShadowGpuRecordingCanvas$Recording", "1"},
       {"android.view.accessibility.AccessibilityManager", "dev.apksim.ShadowSimUiAutomation$ShadowSimAccessibilityManager", "0"},
+      {"android.view.accessibility.AccessibilityInteractionClient", "dev.apksim.ShadowSimUiAutomation$ShadowSimInteractionClient", "0"},
       {"android.net.ConnectivityManager", "dev.apksim.ShadowSimConnectivityManager", "0"},
       {"android.net.TrafficStats", "dev.apksim.ShadowSimTrafficStats", "0"},
       {"android.content.BroadcastReceiver", "dev.apksim.ShadowSimBroadcastReceiver", "0"},
@@ -732,17 +784,14 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.hardware.camera2.impl.CameraDeviceImpl", "dev.apksim.camera.ShadowSimCameraDevice", "0"},
       {"android.view.Surface", "dev.apksim.video.ShadowSimSurface", "1"},
       {"android.graphics.SurfaceTexture", "dev.apksim.video.ShadowSimSurfaceTexture", "0"},
+      {"android.graphics.HardwareRenderer", "dev.apksim.video.ShadowSimHardwareRenderer", "1"},
+      {"android.graphics.Bitmap", "dev.apksim.video.ShadowSimBitmap", "1"},
+      {"android.hardware.HardwareBuffer", "dev.apksim.video.ShadowSimHardwareBuffer", "0"},
       {"android.view.Display", "dev.apksim.SkinShape$ShadowSimDisplay", "0"},
       {"android.hardware.display.DisplayManagerGlobal", "org.robolectric.shadows.ShadowSimDisplayManagerGlobal", "0"},
       {"android.window.WindowMetricsController", "dev.apksim.ShadowSimWindowMetricsController", "0"},
       {"android.view.InsetsController", "dev.apksim.SkinShape$ShadowSimInsetsController", "0"},
       {"android.app.ApplicationPackageManager", "dev.apksim.health.ShadowSimPackageManager", "0"},
-      {"android.webkit.WebView", "dev.apksim.web.WebShadows$ShadowSimWebView", "0"},
-      {"android.webkit.WebViewFactory", "dev.apksim.web.WebShadows$ShadowSimWebViewFactory", "0"},
-      {"android.webkit.WebStorage", "dev.apksim.web.WebShadows$ShadowPlainWebStorage", "0"},
-      {"android.webkit.WebSettings", "dev.apksim.web.WebShadows$ShadowPlainWebSettings", "0"},
-      {"android.webkit.JsResult", "dev.apksim.web.WebShadows$ShadowPlainJsResult", "0"},
-      {"android.webkit.JsPromptResult", "dev.apksim.web.WebShadows$ShadowPlainJsPromptResult", "0"},
       {"android.webkit.CookieManager", "dev.apksim.ShadowSimCookieManager", "0"},
       {"android.hardware.input.InputManagerGlobal", "dev.apksim.ShadowSimInputManagerGlobal", "0"},
       {"android.view.inputmethod.InputMethodManager", "dev.apksim.ShadowSimInputMethodManager", "0"},

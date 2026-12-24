@@ -2,7 +2,9 @@ package dev.apksim.replacedfixture;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.Surface;
@@ -16,7 +18,8 @@ import java.util.ArrayDeque;
 /**
  * What a SurfaceView's callbacks hear, and when: each hears surfaceCreated once for a surface and surfaceChanged once for a
  * size, whichever way it was added, in the frame and before anything is drawn, never inside addCallback or a draw. Each
- * step's line has what every callback heard since the step before.
+ * step's line has what every callback heard since the step before. And the holder's Surface: one object for the view's life,
+ * never null, valid only while there is a surface.
  */
 public class SurfaceActivity extends Activity {
   private final Handler main = new Handler();
@@ -100,6 +103,35 @@ public class SurfaceActivity extends Activity {
     }
   }
 
+  /** Reads its holder's Surface while it is attached, as Flutter's video_player does in a platform view. */
+  private static class Reading extends SurfaceView {
+    String attaching;
+
+    Reading(Context context) {
+      super(context);
+    }
+
+    @Override protected void onVisibilityChanged(View changed, int visibility) {
+      super.onVisibilityChanged(changed, visibility);
+      if (attaching == null) attaching = state(getHolder().getSurface());
+    }
+  }
+
+  private static String state(Surface surface) {
+    return surface == null ? "null" : surface.isValid() ? "valid" : "invalid";
+  }
+
+  /** Fills [surface] with [color]; whether [view] then shows it. */
+  private static boolean shows(Surface surface, View view, int color) {
+    if (surface == null || !surface.isValid()) return false;
+    Canvas canvas = surface.lockCanvas(null);
+    canvas.drawColor(color);
+    surface.unlockCanvasAndPost(canvas);
+    Bitmap picture = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+    view.draw(new Canvas(picture));
+    return picture.getPixel(view.getWidth() / 2, view.getHeight() / 2) == color;
+  }
+
   /** Lays its view out only as it is drawn, as Compose does when the size of a node cannot change its window's. */
   private static class LaidOutInDraw extends ViewGroup {
     LaidOutInDraw(Context context) {
@@ -119,8 +151,10 @@ public class SurfaceActivity extends Activity {
   @Override
   protected void onCreate(Bundle state) {
     super.onCreate(state);
-    SurfaceView view = new SurfaceView(this);
+    Reading view = new Reading(this);
     SurfaceHolder holder = view.getHolder();
+    Surface surface = holder.getSurface();
+    StringBuilder life = new StringBuilder("made " + state(surface));
     Heard nested = new Heard("added in surfaceCreated", null);
     Heard early = new Heard("early", () -> {
       order.append(" created");
@@ -141,6 +175,8 @@ public class SurfaceActivity extends Activity {
     step(() -> {
       say("shown", early, twice, nested);
       Say.line("order:" + order.substring(0, Math.min(order.length(), " created draw message".length())));
+      life.append(" | attaching ").append(view.attaching).append(" | shown ").append(state(surface))
+          .append(", the same ").append(surface == holder.getSurface()).append(", shows a drawing ").append(shows(surface, view, Color.RED));
       holder.addCallback(late);
       say("in addCallback", late);
     });
@@ -163,11 +199,14 @@ public class SurfaceActivity extends Activity {
       holder.removeCallback(gone);
       holder.removeCallback(nested);
       root.removeView(view);
+      life.append(" | out of the window ").append(state(holder.getSurface()));
       root.addView(view);
       holder.addCallback(nested);
     });
     step(() -> {
       say("left the window and came back", early, twice, nested, late, gone);
+      Say.line("its Surface | " + life + " | back " + state(surface) + ", the same " + (surface == holder.getSurface())
+          + ", shows a drawing " + shows(surface, view, Color.BLUE) + " |");
       holder.removeCallback(early);
       view.setVisibility(View.INVISIBLE);
     });
@@ -235,10 +274,10 @@ public class SurfaceActivity extends Activity {
     });
     step(() -> {
       say("in surfaceChanged", before, throwsAll, after);
-      Surface surface = throwing.getHolder().getSurface();
+      Surface thrown = throwing.getHolder().getSurface();
       root.removeView(throwing);
       say("in surfaceDestroyed", before, throwsAll, after);
-      Say.line("its surface is released " + !surface.isValid());
+      Say.line("its surface is released " + !thrown.isValid());
       going.getHolder().addCallback(goes);
       going.getHolder().addCallback(waits);
       root.addView(going, new FrameLayout.LayoutParams(80, 60));

@@ -77,6 +77,11 @@ final class Crashes {
         }
         return;
       }
+      try {
+        if (LiveInstrumentation.killed(t.getContextClassLoader())) return;  // the end of its own process, not of the app's
+      } catch (Throwable unknown) {
+        // The class may not initialize (out of memory): the app's.
+      }
       log(t, e);
       if (keepRunning) {
         say("[apksim] -Dapksim.crashes=log: the app keeps running (on a device the process ends here)");
@@ -152,8 +157,10 @@ final class Crashes {
       String abis = ElfLoader.otherAbis;
       Exits.log(10, "the app crashed (FATAL EXCEPTION above)" + (refusal == null ? "" : "; earlier, " + refusal)
           + (abis.isEmpty() ? "" : "; its native libraries are for " + abis + " only, and " + HostOs.apkAbi() + " runs here"));
-      // Another engine for this machine has no use for another ABI's libraries either.
-      String hint = !abis.isEmpty() && EngineHint.overLibrary(lastCrash) ? null : EngineHint.of(lastCrash);
+      // Another engine for this machine has no use for another ABI's libraries either, nor does it lack this Mac's GLES.
+      boolean noUse = lastCrash != null
+          && (ElfLoader.lacksGles(lastCrash) || !abis.isEmpty() && EngineHint.overLibrary(lastCrash));
+      String hint = noUse ? null : EngineHint.of(lastCrash);
       if (hint != null) say(hint);
     } catch (Throwable ignored) {
       // Exits may not initialize (out of memory): the halt below must still run.

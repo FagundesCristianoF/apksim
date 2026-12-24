@@ -1,21 +1,19 @@
-# More libc names: FORTIFY's checked calls, process-shared locks and thread cleanup
+# More libc names: FORTIFY's checked calls and process-shared locks
 
 - PR: #49, on thuongtin/apksim
 - Why: an app's Cronet crashed or failed at its first disk cache write (`__pwrite64_chk` is not supported), and LMDB could not
   open its database without `pthread_mutexattr_setpshared`. Native code built with FORTIFY calls the checked names.
-  A cleanup function pushed with `pthread_cleanup_push` never ran, so the lock it was to release stayed held.
 - Behavior to keep:
   - `ppoll` and the checked names of `poll`, `ppoll`, `pread64`, `pwrite64`, `readlinkat`, `recvfrom`, `sendto`, `getcwd`,
     `umask`, `mempcpy`, `memrchr` and `stpncpy` do the call after bionic's size check, which aborts. All but `mempcpy` itself
     and `__stpncpy_chk2` are upstream's now (its 1188): the fork's copies went in the sync to d3789fdf.
   - `pread`, `pwrite` and `getcwd`, by each of their names, leave a failure's errno where a caller already has its address.
-  - `funopen64` and `pthread_gettid_np` answer on a Mac.
+  - `funopen64` answers on a Mac.
   - The `pshared` attributes of mutexes, conditions and read-write locks keep the value set, and refuse any but bionic's two.
-  - `pthread_cleanup_pop` runs its function when asked to, and `pthread_exit` those that are left, the last first.
+  - `pthread_cleanup_pop`, `pthread_exit` and `pthread_gettid_np` were part of this and are upstream's since the sync to 12dff698.
 - Touches:
   - Upstream files changed:
-    - `native/bionic_common.c`: `mempcpy`, `__stpncpy_chk2`, and the cleanup functions
-    - `native/devicepaths.c`: a thread's number, for `pthread_gettid_np`
+    - `native/bionic_common.c`: `mempcpy`, `__stpncpy_chk2`
     - `native/bionic.c`: the attributes, and the names only a Mac lacks
     - `native/bionic_libc.c`: `pread`, `pwrite` and `getcwd`
     - `native/native_census.h`: generated from the census

@@ -2,6 +2,7 @@
 """Check the packaged scan of the test app plus small inputs for individual findings. No runtime needed."""
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import struct
@@ -27,6 +28,8 @@ def check_app(report):
         assert lib["aligned16k"] and not lib["sharedCodeData16k"], lib
         assert not lib["missingImports"] and not lib["missingDependencies"], lib
     assert not libs["libonloadparent.so"]["missingDependencies"], libs
+    assert not libs["libsonameuser.so"]["missingDependencies"], libs
+    assert not libs["libsonameuser2.so"]["missingDependencies"], libs
     for key in ("webview", "camera-legacy", "play-services"):
         if key in findings:
             assert findings[key]["status"] == "partial", findings[key]
@@ -301,13 +304,14 @@ def check_imports():
     mac, linux = compat["so"].answered(True), compat["so"].answered(False)
     assert {"malloc", "strtold", "sqrt"} <= mac & linux and "sqrtl" in linux - mac, (len(mac), len(linux))
     assert not {"setitimer", "JVM_Halt"} & (mac | linux)
-    # The Mac's native EGL and windows (native/nativegl.c); Linux has neither.
-    assert {"ANativeWindow_fromSurface", "eglInitialize", "glBindBuffer"} <= mac - linux
+    # Native EGL and windows (native/nativegl.c). OpenGL ES 1 is ANGLE's: Mesa's libGLESv2 has none of it.
+    assert {"ANativeWindow_fromSurface", "eglInitialize", "glBindBuffer"} <= mac & linux
+    assert "glMatrixMode" in mac - linux
 
 
 def check_inputs(apk, tmp, launcher):
-    def run(*args):
-        return subprocess.run([launcher, "compat", *args], capture_output=True, text=True, cwd=tmp)
+    def run(*args, **env):
+        return subprocess.run([launcher, "compat", *args], capture_output=True, text=True, cwd=tmp, env={**os.environ, **env})
 
     bundle = ROOT / "testapks/split-fixture/split-fixture.apks"
     for multiple in (bundle, tmp):
@@ -326,6 +330,9 @@ def check_inputs(apk, tmp, launcher):
         data = z.read(f"lib/{abi}/libbitmapfixture.so")
         parent = z.read(f"lib/{abi}/libonloadparent.so")
         child = z.read(f"lib/{abi}/libonloadchild.so")
+        soname_user = z.read(f"lib/{abi}/libsonameuser.so")
+        soname_dep = z.read(f"lib/{abi}/libsonamedep.so")
+        egl = z.read(f"lib/{abi}/libeglfixture.so")
     # The dependency is packaged, but only for a different ABI.
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("AndroidManifest.xml", manifest)
@@ -335,6 +342,25 @@ def check_inputs(apk, tmp, launcher):
     assert result.returncode == 0, result
     report = json.loads(result.stdout)
     assert report["libraries"][0]["missingDependencies"] == ["libonloadchild.so"], report
+    assert any(f["check"] == "dependencies" and f["status"] == "likely blocker" for f in report["findings"]), report
+    # Versioned DT_NEEDED satisfied by DT_SONAME of a packaged .so for the matching ABI, but not another ABI.
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("AndroidManifest.xml", manifest)
+        z.writestr(f"lib/{abi}/libsonameuser.so", soname_user)
+        z.writestr(f"lib/{abi}/libsonamedep.so", soname_dep)
+    result = run("--json", path)
+    assert result.returncode == 0, result
+    report = json.loads(result.stdout)
+    assert not [lib for lib in report["libraries"] if lib["missingDependencies"]], report
+    assert not [f for f in report["findings"] if f["check"] == "dependencies"], report
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("AndroidManifest.xml", manifest)
+        z.writestr(f"lib/{abi}/libsonameuser.so", soname_user)
+        z.writestr("lib/armeabi-v7a/libsonamedep.so", soname_dep)
+    result = run("--json", path)
+    assert result.returncode == 0, result
+    report = json.loads(result.stdout)
+    assert report["libraries"][0]["missingDependencies"] == ["libsonamedep.so.1"], report
     assert any(f["check"] == "dependencies" and f["status"] == "likely blocker" for f in report["findings"]), report
     # Change one known shim import in a copy of the fixture to a name the loader cannot supply.
     old = b"AndroidBitmap_getInfo"
@@ -354,6 +380,35 @@ def check_inputs(apk, tmp, launcher):
         else:
             assert not report["libraries"] and any(f["check"] == "abi" and f["status"] == "likely blocker"
                                                    for f in report["findings"]), report
+    # Vulkan is said in words, not counted as unresolved imports.
+    vulkan = b"vkDestroyShaderModule"
+    assert len(old) == len(vulkan)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("AndroidManifest.xml", manifest)
+        z.writestr(f"lib/{abi}/libfixture.so", data.replace(old, vulkan))
+    report = json.loads(run("--json", path).stdout)
+    assert report["libraries"][0]["missingImports"] == [vulkan.decode()], report
+    assert [f["message"].split(",")[0] for f in report["findings"] if f["check"] in ("vulkan", "imports")] \
+        == ["libfixture.so uses Vulkan"], report
+    # Native code that draws, under Flutter's engine's name and its own: whether this Mac has the library for it (the Linux image does).
+    for name, missing in (("libflutter.so", "likely blocker"), ("libother.so", "partial")):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("AndroidManifest.xml", manifest)
+            z.writestr(f"lib/{abi}/{name}", egl)
+        if sys.platform != "darwin":
+            found = [f for f in json.loads(run("--json", path).stdout)["findings"] if f["check"] in ("gles", "flutter")]
+            assert [f["status"] for f in found] == ["partial"] and "Mesa" in found[0]["message"], found
+            continue
+        nowhere, folder = dict(HOME=str(tmp), ANDROID_HOME="", ANDROID_SDK_ROOT="", APKSIM_GLES_DIR=""), tmp / "angle"
+        folder.mkdir(exist_ok=True)
+        for lib in ("libEGL.dylib", "libGLESv2.dylib"):
+            (folder / lib).write_bytes(b"")
+        for env, status, said in ((nowhere, missing, "run: apksim gles install"),
+                                  (dict(nowhere, APKSIM_GLES_DIR=str(folder)), "supported", str(folder))):
+            report = json.loads(run("--json", path, **env).stdout)
+            found = [f for f in report["findings"] if f["check"] in ("gles", "flutter")]
+            assert [f["status"] for f in found] == [status] and said in found[0]["message"], (name, env, found)
+            assert report["glesLibrary"] == (env["APKSIM_GLES_DIR"] or None), report
     # minSdk 37 is supported on Android 17 (API 37); minSdk 38 is a likely blocker.
     with zipfile.ZipFile(apk) as z:
         app_manifest = z.read("AndroidManifest.xml")

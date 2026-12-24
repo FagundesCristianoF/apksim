@@ -36,8 +36,8 @@ default `cache/test-outputs` in the state folder) is registered again before eac
 a comma inside a name and `\\` a backslash, for Parameterized's `test[0: x, y]`: an apksim extension, which
 `instrument.py` writes when it names tests; any other backslash is literal), and every `-e` reaches
 `InstrumentationRegistry.getArguments()`; `--device tablet` is 2560x1600 at density 2, the emulator's Nexus 10.
-Each test gets a fresh Application and data folder (the app's persistent data is not used), but app statics carry over
-within a process. `scripts/instrument.py APP TEST [--isolate] [-j N|auto] [--shards N|auto [--timings XML] [--shard I]]
+Each test gets a fresh Application and data folder (the app's persistent data is not used; the classes of a
+`SimForeignRunner`, below, get one per class), but app statics carry over within a process. `scripts/instrument.py APP TEST [--isolate] [-j N|auto] [--shards N|auto [--timings XML] [--shard I]]
 [--xml FILE] [--record-deps FILE | --affected-by FILE --changed PATH...|--diff REV] [--test-timeout SEC]
 [--order interleave|longest-first|suite] [--exit-marks] [--reap-early SEC] [--run-ignored] [-- APKSIM_OPTS]` runs a
 suite and writes JUnit XML (with each test's time, from when its output arrived); `--isolate` gives every test its own
@@ -196,8 +196,8 @@ failure after `@After` and rules have closed the activity, so `SimRunner`'s help
 (the body), the handler Espresso has at the start of each body is wrapped through its holder (`Espresso.BASE
 .failureHolder()`: the wrapper captures, then hands the failure to that handler, so a test's own still decides; a
 scenario closed by `use {}` is gone by the time the exception leaves the body; a test that catches an Espresso failure
-and passes loses its bundle), the listener takes the rest (@Before/@After/rule failures, classes with their own
-`@RunWith`; with `--bundles-on all` it rewrites a body's "passed" bundle when teardown then fails), and
+and passes loses its bundle), the listener takes the rest (@Before/@After/rule failures, classes that run in
+a `SimForeignRunner`; with `--bundles-on all` it rewrites a body's "passed" bundle when teardown then fails), and
 `FailOnTimeout`'s watchdog writes the failure, threads and log before it ends the process. A capture must not change
 what the test does next, and reading the tree does: Compose's node provider adds a child view (AndroidViewsHandler) to
 the AndroidComposeView and builds its accessibility caches, and a test polling past a handled Espresso failure then
@@ -304,9 +304,9 @@ properties, CPU affinity; libandroid's asset calls, `assets`; native.md), ioctl'
 argument, bionic-only fortify calls, h_errno and ATrace (`ioctl`, `bionicExtras`), overloads bound by their long JNI
 names with a nested class in the signature (`overloaded`), bionic's structs (guard bytes after each), flags, signal and
 resource numbers, multibyte and variadic functions and dlopen's failures (`libcfixture.c`, `LoaderFixture.checkLibc`), the processors' files and the kernel's others,
-`process_vm_readv` and `nftw` (`processorfixture.c`),
+`process_vm_readv` and `nftw` (`processorfixture.c`), `<fts.h>` (`ftsfixture.c`), which library's `JNI_OnLoad` runs when the loaded one has none (`onloaddepsfixture.c`),
 imports nothing implements and GL in Java's context (`missingfixture.c`, `glesfixture.c`, a library of their own), inotify (`inotifyfixture.c`, its own library, run by `InotifyTest`), native EGL and windows (`eglfixture.c`, its own library, run by `NativeEglTest`: skipped
-where native code has no EGL, as in the Linux images), JNI `IsAssignableFrom`'s argument order (`assignable`), a library that replaces the thread's JNI function table
+on a Mac without a GLES library, never in the Linux images), JNI `IsAssignableFrom`'s argument order (`assignable`), a library that replaces the thread's JNI function table
 (`hookedjnifixture.c`, its own library), NDK calls with an exception of the app's pending (`pendingfixture.c`, its own library), native methods of a class in a `java` package, by export and by `RegisterNatives` (`javapackagefixture.c`, its own library, run by `JavaPackageTest`), the device's ICU (`icufixture.c`, its own library; Mac only) and a plugin's own under those names (`ownicufixture.c`, `DexLoadingTest`), and `onloadfixture.c`'s pair (a library loaded
 first as another's DT_NEEDED, then by the app: its JNI_OnLoad must run; `nativeLibraryDir` and `mapLibraryName` as
 Android's). It is
@@ -439,14 +439,22 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   skipping idle time, for suites written for a device whose timed UI must last (a banner that closes itself after
   5 s). By default Robolectric's Choreographer is not paused in a test run, so each frame asked for moves the clock
   15 ms and runs at once, and one Espresso check ran every frame of a running animation, closing the banner first.
+  An app whose Application starts an endless frame callback (a performance SDK's frame-rate monitor) can be tested with
+  the switch only: without it the setup's `setQualifiers` never returns, before the first test, nor would any later
+  `idle()` (issue 1149; not solved for the default clock).
   With the switch the Choreographer is paused as Host runs it, each frame asked for queues an asynchronous vsync
   message (`ShadowRealTimeDisplayEventReceiver`), a main-thread clock read moves the clock up to real time
   (`ShadowRealTimeSystemClock`), a looper held by a traversal's sync barrier waits up to 100 ms for that frame
   (Espresso posts its check behind the barrier, drains, then blocks on it: without the wait it never ran) until
-  barriers have kept coming back for 250 ms with gaps under 100 ms (an endless animation), after which a barrier with
-  nothing due behind it counts as idle, as on a device; neither a message at the head between frames nor work due
-  behind one barrier starts that streak again (issue 131: a 16 ms ticker made an Espresso swipe's nested idle wait
-  frame after frame until the test's timeout; `RealTimeSwipeTest`), and
+  12 barriers or more have come over 250 ms or longer with the looper never idle between them (an endless animation),
+  after which a barrier with nothing due behind it counts as idle. Time alone let a few slow frames on a busy machine
+  count as one, and a launch's idle ended before its first layout (`RealTimeClockTest#anIdleWaitsForAFewSlowFrames`).
+  Only an idle looper (nothing due, no barrier) starts the count again: a message at the head between frames does not,
+  nor work due behind one barrier (issue 131: a 16 ms ticker made an Espresso swipe's nested idle wait
+  frame after frame until the test's timeout; `RealTimeSwipeTest`), nor a long frame
+  (`#anIdleEndsDuringAnAnimationWithLongFrames`). After a streak has ended an idle, over 100 ms without another look
+  does too, since a sleep or a latch's wait runs the queue without this look
+  (`#anIdleWaitsForALayoutAfterAnAnimationHasStopped`), and
   that wait comes before the looper peeks at its queue (`ShadowRealTimeTestLooperManager`), not in the clock read after
   the peek, where a worker's message posted between the two ended the idle without the frame and a launch had no view
   root (issue 944; `RealTimeClockTest#aLaunchWaitsForItsFirstFrameWhileAWorkerAnswers`), and
@@ -464,6 +472,8 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   endless animation for that long, so an Espresso click right after `openDrawer` acted mid-slide and missed
   (`DrawerSettleTest` on `apksim://drawer`, `-e drawerRepro true -e realtimeClock true`: fails at 250, passes at 500
   and 1000 with `RealTimeSwipeTest` still passing; the default is unchanged, and spotting a running Scroller is not done).
+  Not done: during an endless animation, `waitForIdleSync` does not wait for a layout asked for between its frames (a
+  device's does not return at all while a view asks for its next frame as it draws).
 - **System limits** (`SystemLimits`, `ShadowSimJobScheduler`, `TimeZones.ShadowSimAlarmManager`): what the system server
   lets one app have registered, with AOSP's numbers and exceptions (read in android16-release). Robolectric's services
   keep whatever they get, so a suite that left one default-network callback a test passed here and had its process
@@ -520,7 +530,7 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   ConnectivityDiagnostics callbacks. ContentService only logs at 1000 observers of one URI; LocationManager has no
   cap.
 - **Permission requests nobody has to answer** are answered in a test run, as the framework or the system's dialog does
-  without showing anything (`ShadowSimActivity.requestPermissions`, `InstallState.answerWithoutDialog`): the app has every
+  without showing anything (`ShadowSimActivity.requestPermissions`, a framework Fragment's in `Permissions.asked`, `InstallState.answerWithoutDialog`): the app has every
   permission asked for, the manifest lacks the others (denied), or `--permissions deny`. Robolectric only recorded
   requests, so under `--permissions grant` an app that asks anyway waited for ever. One a device would show a dialog for
   still waits. The app's own `PackageInfo.requestedPermissionsFlags` and `PackageManager.checkPermission` answer from the
@@ -616,15 +626,15 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
 - Before Application.onCreate, too: `--network-profile offline` still holds through `InstallState` (`NetConnectivity.networksReplaced`). The host's network is connected and VALIDATED (`HostNetworks`), as an app checks. A WebView provider is installed, as on a
   Google APIs emulator image (`InstallState.standInWebView`, issue 874): `com.google.android.webview` (130.0.6723.102,
   a system app) in the package manager and as `WebView.getCurrentWebViewPackage()` (Robolectric's `ShadowWebView`
-  answers null until told), since apps read its version at startup for diagnostics and one that did not catch the
+  answers null until told; `WebViewShadows` asks the update service), since apps read its version at startup for diagnostics and one that did not catch the
   NameNotFoundException stopped there. Google's provider rather than the AOSP images' `com.android.webview`: the
   comparison AVDs are Google APIs images and the stand-in browser is Chrome; `com.android.webview` is not there, as on
   those images. `WebViewUpdateService` registers the same package with `webviewupdate` for preloaders calling
   `WebViewFactory.getWebViewContextAndSetProvider`. The library name is metadata for the framework package check,
   which also compares the signer: the service names it as `WebView.getCurrentWebViewPackage()` does.
-  The package is fixed and no Chromium library is loaded: the provider's code is apksim's (browser.md "WebView"), and in
-  a test run a page does not load, with `onReceivedError`. `WebViewProviderTest` checks the public package queries and
-  that error on both runtimes and exercises the hidden preload method only on apksim.
+  The package is fixed and no Chromium library is loaded: pages are the Mac's WebKit in a test run (webview.md) and the
+  instance's Chromium otherwise (browser.md "WebView"). `WebViewProviderTest` checks the public package queries
+  on both runtimes and exercises the hidden preload method only on apksim.
 - Room's "Cannot access database on the main thread" check counts the test body as the instrumentation thread it is
   on a device: the translator sends `RoomDatabase`'s `Looper.getThread()` (Room 2.6+) or `ArchTaskExecutor.isMainThread()`
   (older) to `TestActivities.roomMainThread`/`roomIsMainThread`, which answer "not main" only for the test's own code
@@ -638,6 +648,29 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
 - `Activity.getDisplay()` answers the default display, the one `getWindowManager().getDefaultDisplay()` gives (running instances too): the same shared base made `ContextImpl.getDisplay()` throw UnsupportedOperationException ("not associated with one"), as for a service (issue 810). `TestActivities.ShadowSimContextImpl.getDisplay` returns `getDisplayNoVerify()` when the ContextImpl is the application's base and calls the real method otherwise, so package, configuration and attribution contexts made from it keep the check (`UiContextTest` checks they still throw, and that a display context answers its display). The shadow cannot see which wrapper asked, so the Application's and a Service's `getDisplay()` (Robolectric attaches services to the same base) answer the display too where a device throws; giving each activity an activity-type ContextImpl (`robolectric.createActivityContexts`) would be exact, but changes per-activity Resources and configuration changes. `UiContextTest`.
 - `getInstrumentation().getContext()` is the test APK's own context (its package and assets: JSON fixtures), through
   the translator (`TestActivities.instrumentationContext`).
+- Every runner a class names in `@RunWith` runs inside a test environment, as every runner on a device runs inside the
+  instrumentation (`SimRunnerBuilder`, androidx's AndroidRunnerBuilder here; issue 1206). Only a SimRunner sets one
+  up, so a class left to JUnit's own runner saw what was there from before: the plain `android.app.Application` of
+  RunnerApplication's probe, where Hilt's rule, built with the test, wants the HiltTestApplication the suite's
+  `newApplication` asks for, or an earlier test's leftovers. Suites with `@RunWith(AndroidJUnit4::class)` (either
+  package's), or no `@RunWith`, never met it. JUnit's plain runners (`JUnit4`, `BlockJUnit4ClassRunner`) and
+  androidx.test's `AndroidJUnit4ClassRunner`, named directly, now are SimRunners. A runner apksim does not know
+  (TestParameterInjector, MockitoJUnitRunner, a suite's own) runs the whole class in one environment made for it
+  (`SimForeignRunner`), so the class's tests share an Application and its data, as on a device; the activities each
+  leaves open are finished after it. So does a class naming one of the plain runners that has a `@BeforeClass`,
+  `@AfterClass` or `@ClassRule`: a SimRunner runs those before it makes the first test's environment, so the tests
+  would not find what they stored, and the Application they saw was the one left from before. One that makes
+  SimRunners itself (a runner over androidx.test.ext.junit's `AndroidJUnit4`) is left alone, or gets its tests run in
+  the environment there is when it makes them only as it runs. The classes of a `@RunWith(Suite.class)` or Enclosed
+  get their runners by the same rules, and a class no runner can be made for is one `initializationError`, where a
+  class without `@RunWith` ended the run. `OtherRunnersTest`, `scripts/check-instrument-runners.sh`; checked by hand
+  with Hilt 2.61's own rule under `JUnit4`, `BlockJUnit4ClassRunner`, TestParameterInjector and MockitoJUnitRunner.
+  Not yet: the `@BeforeClass`, `@AfterClass` and `@ClassRule` of a class with `AndroidJUnit4`, `Parameterized` or no
+  `@RunWith` (SimRunners, as ever: each test has an environment of its own) and of a `@RunWith(Suite.class)` itself run outside
+  the tests' environments, so preferences, files or permissions they set up are gone when the tests run, and
+  `ApplicationProvider` may answer an earlier test's Application or, before the first, the plain one; statics carry
+  over. `-e class` with a suite's name selects none of its classes' tests, and JUnit 3 classes are found only through
+  a suite.
 - JUnit's `@RunWith(Parameterized)` runs inside the test environment, each parameter set as a SimRunner child
   (`SimParameterized`), so a constructor can read the instrumentation's arguments. `@Parameters` is called once;
   `@BeforeParam`/`@AfterParam` run around each set. Not yet: `@Parameters` itself runs before the test environment
@@ -652,6 +685,39 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   latch, an interrupt and the deadline between them, not `ShadowLooper.idle()`: an endless frame loop (a Compose
   Popup, an animation that never ends) never lets that return with Robolectric's unpaused Choreographer, nor a
   Runnable that posts itself again in either clock mode, and a wait or sleep under one never ended.
+- `Instrumentation.sendKeySync`, `sendKeyDownUpSync`, `sendCharacterSync`, `sendStringSync`, `sendPointerSync` and
+  `sendTrackballEventSync` from the test body deliver the event and return once the app has handled it, as a device's
+  WAIT_FOR_FINISH injection does (`TestActivities.ShadowSimInstrumentation`, `InstrumentationInputTest`). Before, the
+  framework's `validateNotAppThread` threw ("can not be called from the main application thread"), since the body is on
+  the main thread, and from a test's own thread Robolectric's input manager dropped the event. Keys and trackball moves
+  go to the focused window (a dialog's), a touch to the window under it, through the same path as
+  `UiAutomation.injectInputEvent` (`ShadowSimUiAutomation.deliver`, without connecting UiAutomation), so touch mode
+  switches as ViewRootImpl's early stage does: a typing or navigation key leaves it, a touch down enters it, Back leaves
+  it alone. On the main thread the call then runs what the handling queued for now, up to a marker
+  (`TestActivities.runInputWork`: a View's click posted on its up; with `--realtime-clock` it waits for the frame whose
+  traversal barrier holds the marker, or a dialog just shown stayed at 0x0 and Back went under it), as a device's main
+  thread does while its test thread goes on. "The body" is `TestActivities.onInstrumentationThread`: the main thread outside a dispatch and outside work a
+  device runs there (runOnMainSync, onActivity, runOnUiThread, lifecycle calls), so a call from inside those still
+  throws, as on a device; unlike Room's check it does not need JUnit's frame (a rule's code counts). From another thread
+  of a test run the work is posted to the main looper and waited for (`onMainPosted`: Robolectric's
+  `runOnMainSyncNoIdle` runs it on the calling thread in a test run, where `getViewRoots` then threw). A body that waits
+  for that thread in `Thread.join` or an untimed `Future.get` holds the main thread, so neither went on: after 30 s
+  (`-Dapksim.inputTimeout=MS`) the call throws with the main thread's stack, but only when the main thread is in a wait
+  with no end and has not started on the event, so a slow handler or a busy main thread is still waited for. Keys go to
+  `Host.keyTarget`'s window, as touch mode and trackball moves do: Robolectric's choice gave them to a dialog hidden with
+  `Dialog.hide`. A window added but not laid out yet (a dialog shown right before the key) is laid out first
+  (`ShadowSimUiAutomation.keyWindow`), or the key would go to the one below. Not covered: Espresso's own keys
+  (LocalUiController calls Robolectric's injection directly), and touches, which a hidden dialog's window still
+  takes. In a running instance (a live `am instrument`, whose body has its own thread) the events take the Host's input queue, as
+  UiAutomation's do. Not done: a trackball move no view takes is not turned into D-pad keys (ViewRootImpl's synthetic
+  stage), an open soft keyboard does not see keys first, and `invokeContextMenuAction` (deprecated; a D-pad long press)
+  still throws from the body. `Instrumentation.waitForMonitor` and `waitForMonitorWithTimeout` (ActivityMonitor's
+  waits, `ShadowSimActivityMonitor`) run the main queue while they wait, the clock following real time, as `await` does:
+  with `--start-activities` the activity an app starts comes up in a message of its own, which a wait in the body held
+  back (the timed wait gave null, the other never returned; `ActivityMonitorWaitTest`). `runOnMainSync`,
+  `waitForIdleSync` and `startActivitySync` are Robolectric's (RoboMonitoringInstrumentation, ShadowInstrumentation),
+  which run on the main thread. A monitor's `getHits()` stays 0 (Robolectric's execStartActivity does not count
+  monitors); its activity is matched when created.
 - Views draw after each traversal (`ShadowSimViewRootImpl`: recorded into a display list that is dropped, or kept for a test movie's frames, so
   View.computeScroll runs and Scroller-driven moves finish), a focusable window on top (a dialog) takes the window
   focus (`ShadowSimWindowManagerImpl`: Espresso looks in the focused window; in running instances too), and when the
@@ -660,6 +726,13 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   it stays in WindowManagerGlobal's views until its die message runs). Either took the focus with it (issue 1090: a
   menu popup under two dialogs, all closed together). And Espresso's
   loopMainThreadUntilIdle also waits for the Compose rule's idling resource, as it is registered on a device.
+- Touch mode is the display's, as on a device (`TouchMode`; control-commands.md `touchmode`): injected taps (UiDevice,
+  UiAutomation, Espresso) enter it and injected keys leave it for every window, a window the app switches itself
+  (Compose's requestInputMode(Keyboard)) switches the others and later ones (a dialog), `Instrumentation.setInTouchMode`
+  reaches open windows, and a test starts in the mode the previous test of its process left. Before, injected input
+  switched nothing and every test started in touch mode, so a suite of Compose keyboard-focus tests that passed on an
+  emulator (where earlier tests had left it) failed: a clickable takes `RequestFocus` only out of touch mode since
+  Compose 1.8. Compose's performTouchInput/performKeyInput switch nothing on a device either (checked).
 - Compose lazy layouts prefetch: after a scroll the item past the viewport is composed and measured in idle time, as
   on a device (a suite counted a second "loading more" row only one of which was on screen). Compose picks a
   scheduler that does nothing when `Build.FINGERPRINT` is "robolectric" (`PrefetchScheduler_androidKt`); the
@@ -712,7 +785,7 @@ singleTask/singleTop activity is delivered to its onNewIntent. More of a device'
   the old error, after `[apksim] Java agent not loaded: ...`; an agent another library loads after apksim's runs after
   the frames pass, so its classes keep no frames; a live `am instrument` through `--adb` in a running instance (not a
   test run) loads it too but prints the JDK's dynamic-agent warning.
-- Kotlin's metadata: a test process keeps every APK's `@kotlin.Metadata`, which launches of an app without kotlin-reflect
+- Kotlin's metadata: a test process keeps every APK's `@kotlin.Metadata`, which launches of an app that does not read it
   leave out (translator-and-caches.md, "Kotlin's metadata"): MockK, which brings kotlin-reflect in the test APK only,
   tells an app's suspend function by it, and failed every `coEvery` on one with a concrete argument ("no answer found",
   the continuation matched with `eq`). `MockkTest.aSuspendFunctionOfTheAppIsStubbed`, `theAppsClassesKeepKotlinMetadata`.

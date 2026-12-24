@@ -23,30 +23,38 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 
 | Area | How apksim handles it |
 |---|---|
-| **Android framework & UI** | Real AOSP Android 17 (API 37), Skia, HWUI, and SQLite. In running apps, hardware-accelerated windows on the main thread receive one-shot `registerFrameCommitCallback` callbacks after the renderer submits the frame, even if the image reader returns no new image. Instrumentation-only draws do not deliver them. |
+| **Android framework & UI** | Real AOSP Android 17 (API 37), Skia, HWUI, and SQLite. In running apps, hardware-accelerated windows on the main thread receive one-shot `registerFrameCommitCallback` callbacks after the renderer submits the frame, even if the image reader returns no new image. Instrumentation-only draws do not deliver them. On macOS, do not set `APKSIM_DEVICE_PATHS=0` because concurrent database queries can then freeze the app. |
 | **Thread stack traces** | Direct calls to `Thread.getStackTrace()` on the current thread include Android's native `VMStack` frame, so logging libraries can locate their callers at the expected stack depth. |
 | **Text selection** | You can select and edit text. The floating magnifying lens stays hidden. |
 | **Device identity** | A named `--device` (Galaxy, Pixel) gives the device's own `Build`, system properties, processors, memory, battery and refresh rate, as far as they are published ([what a named device says it is](devices-and-launch-options.md#devices)). An app can still tell: OpenGL's vendor and renderer, the sensors' names (Goldfish, the emulator's), the camera, the kernel's name on a Galaxy, a `Build.FINGERPRINT` of `unknown` there, `System.getProperties()`, and `ro.debuggable` in `adb shell getprop` are not the device's. For most [real devices](devices-and-launch-options.md#real-devices) the battery, refresh rate and panel size are a default, which `apksim devices show` marks as assumed. Play Integrity and hardware attestation do not pass. |
-| **Google Play Services** | Not present. Apps that require Play Services at launch must guard or mock those calls. Google sign-in buttons fail with the usual error, so an app can offer its other ways in; `--google-sign-in` signs in to [your own project's apps](google-sign-in.md). A source checkout has that and two more experimental stand-ins, off by default and not in releases: `--experimental-gms-location` answers `getLastLocation()`, and `--experimental-gms-wearable` answers connected nodes and messages once `Application.onCreate` has returned, but not in `--instrument` runs. |
+| **Google Play Services** | Not present. Apps that require Play Services at launch must guard or mock those calls. Google sign-in buttons fail with the usual error, so an app can offer its other ways in; `--google-sign-in` signs in to [your own project's apps](google-sign-in.md). A source checkout has that and two more experimental stand-ins, off by default and not in releases: `--experimental-gms-location` answers `getLastLocation()`, and `--experimental-gms-wearable` answers connected nodes, messages, requests, data items, capabilities and channels, also between two running instances, and wakes the app's `WearableListenerService`. |
 | **Other apps & intents** | A launch runs one app, with no other apps installed; on a Mac, `apksim os` runs several together, with activities, bound services, broadcasts and content providers across them ([Several apps at once](multi-app.md)). `http(s)` links open in [the instance's own browser](simulator-window.md#links-and-sign-ins) once its engine is installed, else in the Mac's; `mailto` opens on the Mac; sharing uses macOS share sheet; a stand-in browser answers OAuth browser checks, and a stand-in WebView provider package (`com.google.android.webview`) answers `WebView.getCurrentWebViewPackage()` and `getPackageInfo`. Opening Android's general Settings (not for a result) shows a notice that points to the `locale` command and `--locale` for the language; Wi-Fi Settings, and general Settings asked for with a package, throw `ActivityNotFoundException` for the app to catch. |
 | **Camera** | Simulated (`--camera fake`): 30 fps test pattern or static image via Camera2/CameraX, not the Mac's webcam. |
 | **Sensors** | Simulated (`sensor` command): accelerometer follows rotation; light, proximity, steps, hinge angle, and shake can be scripted. |
 | **Health Connect & BLE** | Scripted via `--health` and `--ble` presets/files rather than real hardware. |
 | **App bundles & splits** | A bundletool `.apks`, `.xapk`, `.apkm` or a folder of APKs runs as one app (every feature split installed). Isolated splits, components declared only in a feature split's own manifest, and on-demand delivery (Play Core's `SplitInstallManager`) are not simulated. |
 | **Code loaded at run time** | `DexClassLoader`, `PathClassLoader`, `DelegateLastClassLoader` and `InMemoryDexClassLoader` load APKs, jars, `.dex` files and buffers. Their classes are kept translated between launches, their native libraries are loaded (for the device's 64-bit ABI), and files a library adds to the app's class path by reflection on `Context.getClassLoader()` (Play Core's SplitCompat, hot-fix frameworks) are found. A hot fix cannot replace a class the app has already used, and a library that looks for `pathList` in `SomeClass.class.getClassLoader()` instead does not find it. Native libraries are never unloaded. |
-| **Flutter, React Native and other toolkits** | Flutter release builds run on an Apple Silicon Mac as an early version: they draw with the engine in the APK and take touches, but typed text does not reach their text fields yet, and they start slowly (3 to 6 seconds to the first frame), miss frames in animations, show no video or camera textures, and are invisible to `nodes` and `tap-text`. They need a GLES library, ANGLE, which comes with the Android SDK's emulator (or name a folder with `APKSIM_GLES_DIR`). Without one apksim says so as the engine loads, and the app stops. They do not run in the Linux image, and debug builds have not been tried. All three React Native apps in the test corpus reach a first frame. For apps that wait on `setTimeout` or `requestAnimationFrame`, apksim aligns timer deadlines with Android frame time when it can identify `JavaTimerManager.createTimer`, including copies relocated under a different package prefix. Renaming or inlining that method can prevent the fix from applying. Worker timer starts include elapsed time within a frame and during an idle sleep, up to the time the main loop can replay. Go libraries (WireGuard, gomobile) run on arm64: their own Linux system calls are answered on a Mac, though they cannot start child processes there. |
-| **WebView** | Pages load on a Mac once you run `apksim browser install`. Without that engine, and on Linux, with `--no-network` or in an `--instrument` run, the view says why and `WebViewClient` gets `onReceivedError`. See [WebView pages](#webview-pages). |
+| **Flutter, React Native and other toolkits** | Flutter release builds run on an Apple Silicon Mac and in the Linux image as an early version: they draw with the engine in the APK (plugins' textures and embedded Android views too) and take touches and typed text. `nodes`, `tap-text` and `ui` see their screens, at a price: the first of them turns accessibility on in the app, which then builds its semantics tree with every frame, until it ends. On a Mac they need an OpenGL ES library, ANGLE, which apksim does not include: [`apksim gles install`](installation.md#flutter-apps-on-a-mac) gets it, or apksim uses the Android SDK emulator's. Without one the app stops with a line that says so. The Linux image has one, Mesa, which draws on the CPU: the first frames of a new screen can take several tenths of a second, and curves have jagged edges. Debug builds run too, with `flutter run`, `flutter attach`, hot reload and hot restart ([The adb device](adb-device.md)) on a Mac (in the Linux image only their start was checked); checked with Flutter 3.50.4, and the engines of 13 versions from 3.13 on have what apksim changes for them. All three React Native apps in the test corpus reach a first frame. For apps that wait on `setTimeout` or `requestAnimationFrame`, apksim aligns timer deadlines with Android frame time when it can identify `JavaTimerManager.createTimer`, including copies relocated under a different package prefix. Renaming or inlining that method can prevent the fix from applying. Worker timer starts include elapsed time within a frame and during an idle sleep, up to the time the main loop can replay. A Swift app made with Skip (HowdySkip 1.8.13) runs on an Apple Silicon Mac: its screens draw, and what it saves is there after a restart. Go libraries (WireGuard, gomobile) run on arm64: their own Linux system calls are answered on a Mac, though they cannot start child processes there. |
+| **WebView** | In a running instance on a Mac, pages load once you run `apksim browser install`, in a Chromium of the instance's own. Without that engine, and on Linux or with `--no-network`, the view says why and `WebViewClient` gets `onReceivedError`. In an `--instrument` run on an Apple Silicon Mac, the Mac's WebKit shows them and nothing needs installing. See [WebView pages](#webview-pages). |
 | **SMS, microphone** | `SmsManager` sends nothing and calls no sent or delivered intent back; `MediaRecorder` writes silent AAC audio. It never opens the host microphone. |
 | **Processes (`android:process`)** | One process per app: activities, services and receivers declared in another process run in the app's one process; a content provider declared in another process is not created. See [One process per app](#one-process-per-app). |
-| **Software rendering into a texture** | `Surface.lockCanvas` on a TextureView's surface supports full-frame redraws, including Rive's Canvas fallback. `lockHardwareCanvas` on that surface is unsupported. |
+| **Drawing into a Surface yourself** | `lockCanvas`, `lockHardwareCanvas` and `HardwareRenderer` work on the Surface of a SurfaceView, a TextureView, an `ImageReader` and a `SurfaceTexture`. On a Mac, the bytes of an `ImageReader` image that `lockHardwareCanvas`, `HardwareRenderer`, native code's OpenGL or a video decoder drew have blue first: `Bitmap.copyPixelsFromBuffer` reads them correctly, code that reads the bytes itself sees red and blue swapped. Frames that Java or Kotlin code draws with `EGL14` into an `ImageReader`'s or a `SurfaceTexture`'s Surface do not arrive. A producer does not wait for a free buffer, a frame is dropped instead; only one that draws into a video encoder's Surface waits, and native code's OpenGL that is ahead of a view's display. |
 | **`GLSurfaceView` and `VideoView`** | A `GLSurfaceView` calls its renderer at the display's rate, and shows what it draws with `--gles on`; without it the view stays blank, as nothing is drawn. The same goes for an app's own EGL code on a `TextureView` or `SurfaceView`, as long as Java or Kotlin makes the context and calls `eglSwapBuffers`: native code can draw in between. (On an Apple Silicon Mac a library's own EGL shows its frames too, also without `--gles on`: see native code below.) In test runs (`--instrument`) only a `TextureView` shows its frames: a `SurfaceView` or `GLSurfaceView` gets no surface there. A `VideoView` prepares, reports its position and completes on time, without picture or sound. Media3 (ExoPlayer) shows video. |
 | **Background work** | Supported: started/bound services, JobScheduler, WorkManager, alarms, and simulated FCM pushes (`push`). |
+
+## Google Pay and eSIM
+
+**Can I use Google Pay?** No. apksim has neither the Google Play services needed for in-app Google Pay checkout nor an NFC adapter for contactless payments. You can mock the payment result to test how your app responds.
+
+**Can I activate an eSIM?** No. Apps see a phone with no SIM. apksim cannot download, activate or switch carrier profiles. Use an eSIM-capable phone to test activation. We’re exploring [simulated eSIM profiles](https://apksim.dev/roadmap/#esim) for app testing.
+
+To test how your app responds to [mobile data](network.md), run `apksim --wifi off --cellular on app.apk`. The app sees a metered LTE connection. Traffic still uses the host’s network.
 
 ## One process per app
 
 An app runs in one process in apksim, whatever its manifest declares. Activities, services and receivers declared with `android:process` (for example `android:process=":remote"`) run in that process too, on the same main thread:
 
-- In an ordinary launch the `Application` is created, and its `onCreate` runs, once. On a device it runs again in each process the app starts. (A test run creates a fresh `Application` for each test, as it does for any app, but statics persist across tests.)
+- In an ordinary launch the `Application` is created, and its `onCreate` runs, once. On a device it runs again in each process the app starts. (A test run creates a fresh `Application` for each test, or for each class with some runners, as it does for any app, but statics persist across tests.)
 - Statics, Kotlin `object`s and other singletons exist once, shared by all of the app's components.
 - Each native library is loaded once, so its static state (C++ singletons, globals, `JNI_OnLoad` work) is shared too. A library that each process initialises separately can fail on its second initialisation, for example with "already initialized".
 - `Process.myPid()`, `getpid()` and other process-wide ids are the same for every component. Code that compares them, or keys state by them, sees one process.
@@ -61,8 +69,15 @@ The supported answer today is one process per app. An app whose processes keep s
 
 With `--camera fake`, use Camera2 and `MediaRecorder.VideoSource.SURFACE` to record the simulated
 camera. Both camcorder profile APIs report sizes up to 1080p. The recorder writes H.264 video and
-silent AAC audio in MP4 or 3GP files. It also accepts Canvas frames. CameraX VideoCapture, the legacy
-camera API, EGL recording, and recording limits and file rollover are unsupported.
+silent AAC audio in MP4 or 3GP files. It also accepts Canvas frames, and with
+[`--gles on`](devices-and-launch-options.md) what the app draws with OpenGL. CameraX VideoCapture, the
+legacy camera API, and recording limits and file rollover are unsupported.
+
+`MediaCodec`'s H.264 encoder takes an input Surface (`createInputSurface`, `COLOR_FormatSurface`) where
+the app's OpenGL draws: in test runs with an OpenGL ES library, and in a running instance with
+`--gles on`. Video or camera pictures drawn into it from a `SurfaceTexture` (`updateTexImage`), as
+Media3's Transformer does, arrive on an Apple Silicon Mac and in the Linux image; Transformer itself
+has not been tried.
 
 `MediaExtractor`, `MediaMetadataRetriever` and `MediaPlayer` can open finite HTTP and HTTPS sources.
 The extractor and retriever download the file during `setDataSource`, so call it off the UI thread.
@@ -71,9 +86,19 @@ Redirects with caller-supplied headers or cookies are unsupported. The same form
 apply. Framework MediaPlayer reports size, duration and playback position without playing sound or
 drawing frames. `MediaSync` supports normal speed and pause with an AudioTrack and timestamped video.
 
+A video with a rotation, as phones record when held upright, is shown upright in a `TextureView` or `SurfaceView`
+by `MediaCodec` and the players built on it, such as ExoPlayer. In an `ImageReader` or a
+`SurfaceTexture` the app reads itself its pictures arrive as they are stored, and the texture's matrix does not say how to turn them.
+
+WebRTC video (`org.webrtc`) shows in libwebrtc's `SurfaceViewRenderer` and in an app's own `EglRenderer`, on a `TextureView` or a
+`SurfaceView`, with each frame's rotation, the mirroring and the crop to the view's shape, and in an `ImageReader` or
+`SurfaceTexture` the app reads itself. Frame rate reduction, `pauseVideo` and an
+app's own `GlDrawer` have no effect. One kind of WebRTC video does not show: the preview of the
+device's own camera (`Camera2Capturer`), whose frames are OpenGL textures; with `--gles on` libwebrtc cannot set that capture up at all.
+
 ## WebView pages
 
-On a Mac, a `WebView` shows real pages in a headless Chromium that belongs to the instance. Install it once (about 106 MB for WebViews alone, downloaded from Google):
+In a running instance on a Mac, a `WebView` shows real pages in a headless Chromium that belongs to the instance. Install it once (about 106 MB for WebViews alone, downloaded from Google):
 
 ```bash
 apksim browser install webview     # without "webview": also the window that links and sign-ins open in
@@ -94,16 +119,52 @@ These do not work:
 - Sending a form again: reload and back ask for a `postUrl` page with GET.
 - Pages from an expired cache: `LOAD_CACHE_ONLY` and `LOAD_CACHE_ELSE_NETWORK` use only what is still fresh.
 - Recording, replaying or inspecting a page's network traffic.
-- WebViews with `--no-network`, in `--instrument` runs and on Linux. The view shows the reason, and `onReceivedError` is called.
+- WebViews with `--no-network` and on Linux. The view shows the reason, and `onReceivedError` is called.
 
 A page sees the engine's own User-Agent, which says `HeadlessChrome`. Some sites, Google's sign-in among them, refuse embedded or automated browsers; apksim does not disguise it. Apps should open sign-in pages in [the browser window](simulator-window.md#links-and-sign-ins), as on a phone.
+
+### WebView pages in test runs
+
+An `--instrument` run on an Apple Silicon Mac with macOS 14 or later shows pages with the Mac's own WebKit, so a CI machine needs no download. `--jvm -Dapksim.webview=webkit` uses it in a running instance too, and `--jvm -Dapksim.webview=false` turns pages off. It is another engine with other limits. Its web storage lasts only for the run, and it is never used in an instance with a [proxy](simulator-window.md#links-and-sign-ins), because its helper processes cannot be held to one. It shows web addresses (`loadUrl`) and pages that the app gives it as text, with `loadData` or `loadDataWithBaseURL`:
+
+- The page's JavaScript runs, `evaluateJavascript` answers, and methods added with `addJavascriptInterface` return their values.
+- `WebViewClient` and `WebChromeClient` hear the page start, finish, its title and its progress, are asked about links and redirects (`shouldOverrideUrlLoading`), and hear of errors with Android's codes.
+- Pages use the network as the app does: `--network record`, `replay`, conditions, `--network-host` and `--network-trust` hold for them, and `--no-network` too. The app needs the `INTERNET` permission.
+- Going back and forward works, over the pages' own `history` too: `canGoBack`, `goBack`, `copyBackForwardList`, `clearHistory`, `saveState` and `restoreState`.
+- Cookies are the app's: pages have those set with `CookieManager`, and `getCookie` has those of pages, `HttpOnly` ones too. They last for the next launch.
+- Taps, long presses, drags, flings and the mouse wheel reach the page, from the window, control commands and tests alike. The page and the lists inside it scroll, and `getScrollY` and `scrollTo` agree with `window.scrollY`.
+- Keys and text go to the page's focused field. The on-screen keyboard (`keyboard soft on`) comes and goes with it, and suits the field's type. A `<select>` opens a dialog.
+- `postUrl` works, and headers passed to `loadUrl` are sent, to that address and its site only.
+- A file, a PDF too, or an `<a download>` link calls the app's `DownloadListener`, also for `blob:` and `data:` addresses. The page stays.
+- Pages from the app load with their parts: `file:///android_asset/`, `file:///android_res/`, the app's files if `setAllowFileAccess` is on, and `content:` addresses.
+- Copy and paste in a page use the simulated device's clipboard.
+
+What does not work yet there:
+
+- **`shouldInterceptRequest`** is not called, so pages that an app answers itself (`WebViewAssetLoader`) do not load.
+- **Video and audio by a `file:` address** (`<video src="file:///android_asset/...">`) do not play, except in a page that is itself one of the app's files.
+- **CORS for pages from files.** A script of a page from assets can read any server's answer, and what is in its frames. A device refuses both; stderr says so for an answer without `Access-Control-Allow-Origin`.
+- **A page's first request, sometimes.** A page given as text gets its network when it, or a script the app runs in it, is seen to need one. A script that puts an address together out of parts is not: its first request fails, stderr says so, and the next ones work.
+- **Cookies of other sites.** Pages do not get them, whatever `setAcceptThirdPartyCookies` says.
+- **Going back to a form's answer.** It is `net::ERR_CACHE_MISS`; a device shows the answer if it may keep it. `reload()` asks `onFormResubmission` and sends the form again, but not after `restoreState`.
+- **Certificates and passwords.** `onReceivedSslError` and `onReceivedHttpAuthRequest` are not called: a bad certificate is an `onReceivedError`.
+- **Pickers.** Date, time and colour fields take typed text instead of opening a picker, and a file field opens nothing.
+- **Pinch to zoom, and selecting text** with a long press. A double tap is two clicks.
+- **The page in `nodes`.** Text in a page cannot be found with `tap-text` or by UiAutomator: tap by coordinates.
+- **Very long pages.** A `WebView` as high as its page, in a `ScrollView` for example, is drawn for its first 16,384 pixels at most.
+- **Drawing a page that is in no window** (to make an image of it) works a moment after `onPageFinished`, not within it.
+- **`alert`, `confirm` and `prompt`** are dismissed at once.
+
+Pages are then drawn by WebKit, not by Chromium, so they can look slightly different from a device.
+
+On Linux and in `apksim beam` no page loads. Test those cases on an emulator or a device.
 
 ## What apksim says about it
 
 When an app meets one of these limits, apksim says so on stderr instead of leaving a blank screen to explain:
 
 - At launch, one line when the manifest declares something apksim ignores (`android:process`, `isolatedProcess`, `sharedUserId`).
-- One line the first time in a run that the app loads a WebView page with no engine for it, sends an SMS or starts a `MediaRecorder` with audio. An app that only contains such code gets no line.
+- One line the first time in a run that the app loads a WebView page with no engine for it or meets a missing part of WebView, sends an SMS or starts a `MediaRecorder` with audio. An app that only contains such code gets no line.
 - The `gaps` command lists both, and they follow the `[apksim] exit N: ...` line. A native crash also names the functions the library called that apksim does not implement, and a library that makes Linux system calls itself is named as the cause when macOS ends the process for it.
 
 ## Key technical constraints
@@ -135,7 +196,7 @@ An arm64 library may not have the bytes of its file in memory. As the loader loa
 
 **Partial bionic &amp; native stubs**
 
-`libjnigraphics` (`AndroidBitmap_*`) works (no hardware bitmaps), and so do libandroid's asset calls (`AAssetManager_*`, `AAsset_*`), which read the APK's assets. Test runs and `--gles on` use real offscreen GLES when available. Native code can then call OpenGL ES 2 and 3 in a context made current through Java EGL. Without it, native GL calls in such a context do nothing, and `glGetString` answers with a version, a GLSL version, a vendor and a renderer, all labelled as apksim's, and no extensions. On an Apple Silicon Mac with ANGLE (the Android SDK's emulator has it), a library can also make its own context with native EGL and draw into a view (`ANativeWindow_*`, `eglCreateWindowSurface`), without `--gles on`; `--gles off` turns this off. The Linux image has no native EGL. OpenSL ES remains unsupported. On macOS, `APKSIM_AAUDIO=1` enables muted AAudio PCM callback output on the default device. AAudio recording and blocking writes remain unsupported. Java `AudioTrack` plays audio. A native function apksim does not implement logs its name when called and fails as that function does (`NULL`, 0, an error number or -1). `dlopen` returns `NULL` for system libraries apksim has nothing of (Vulkan, AAudio by default, OpenSL ES, NNAPI, `libmediandk`, `libcamera2ndk`), so an app that probes for one takes its other path. The same holds for functions macOS or Linux has under an Android name but with another behaviour (on Linux `ANativeWindow_fromSurface` among them): they fail instead of crashing the app. The line apksim prints as a library loads names them, and `--jvm -Dapksim.nativeFallthrough=true` binds them to the Mac's or Linux's own again (for one release: say what broke in an issue). Signal handlers a native library installs never run.
+`libjnigraphics` (`AndroidBitmap_*`) works (no hardware bitmaps), and so do libandroid's asset calls (`AAssetManager_*`, `AAsset_*`), which read the APK's assets. Test runs and `--gles on` use real offscreen GLES when available. Native code can then call OpenGL ES 2 and 3 in a context made current through Java EGL. Without it, native GL calls in such a context do nothing, and `glGetString` answers with a version, a GLSL version, a vendor and a renderer, all labelled as apksim's, and no extensions. On an Apple Silicon Mac with ANGLE (the Android SDK's emulator has it) and in the Linux image (Mesa), a library can also make its own context with native EGL and draw into a view (`ANativeWindow_*`, `eglCreateWindowSurface`), without `--gles on`; `--gles off` turns this off. Rive draws this way, with multisampling: apksim works around two bugs of the emulator's ANGLE that left its views blank. With that ANGLE an app still loses what it had drawn in a multisampled window (one it asked EGL for) when it binds another framebuffer, for example to copy from the window, and then draws on into it. The same happens to a multisampled framebuffer that stays bound while its thread switches to another EGL context, or whose renderbuffers are detached while it is bound. OpenSL ES remains unsupported. On macOS, `APKSIM_AAUDIO=1` enables muted AAudio PCM callback output on the default device. AAudio recording and blocking writes remain unsupported. Java `AudioTrack` plays audio. A native function apksim does not implement logs its name when called and fails as that function does (`NULL`, 0, an error number or -1). `dlopen` returns `NULL` for system libraries apksim has nothing of (Vulkan, AAudio by default, OpenSL ES, NNAPI, `libmediandk`, `libcamera2ndk`), so an app that probes for one takes its other path. The same holds for functions macOS or Linux has under an Android name but with another behaviour: they fail instead of crashing the app. The line apksim prints as a library loads names them, and `--jvm -Dapksim.nativeFallthrough=true` binds them to the Mac's or Linux's own again (for one release: say what broke in an issue). Signal handlers a native library installs never run.
 
 **NativeActivity**
 

@@ -13,6 +13,20 @@ import java.util.function.Supplier;
 public final class WebViews {
   private WebViews() {}
 
+  /**
+   * Which engine draws the pages of this process's WebViews, as SimRunner registers its shadows. False: the instance's own Chromium
+   * ({@code dev.apksim.web}), which has the slot's profile, its proxy and its sandbox, or says why there is none. True: the
+   * system's WebKit ({@code dev.apksim.webview}), for a test run, which has no slot, and where {@code -Dapksim.webview=webkit}
+   * asks for it. WebKit's processes run outside the launcher's sandbox and do not know the proxy, so with a proxy it is never
+   * WebKit ({@link #proxy}; {@code webview.Mac.start} asks again, for a standby made before there was one), nor in a beamed
+   * app. {@code -Dapksim.webview=false}: neither.
+   */
+  static boolean webKit() {
+    String wanted = System.getProperty("apksim.webview", "");
+    return HostOs.MAC && !Boolean.getBoolean("apksim.beamSandbox") && !wanted.equals("false") && proxy() == null
+        && (wanted.equals("webkit") || System.getProperty("apksim.instrument") != null);
+  }
+
   /** Set while an engine runs: keeps its cookies and ends it. At most a couple of seconds. */
   public static volatile Runnable atExit;
   /** Set by the engine: what a page still does, for {@code settle}, or null. */
@@ -37,6 +51,8 @@ public final class WebViews {
 
   /** Why WebViews have no engine here, for the user, or null. ~10 ms. Any thread. */
   public static String unavailableReason() {
+    if ("false".equals(System.getProperty("apksim.webview"))) return "it is turned off (-Dapksim.webview=false)";
+    if (proxy() != null && System.getProperty("apksim.instrument") != null) return "a test run's pages do not go through a proxy, and one is set";
     return InstanceBrowser.unavailableReason("webview", "a WebView's page");
   }
 

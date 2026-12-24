@@ -11,6 +11,7 @@
     instance's own serial is ever sent to the adb server.
   - With all sixteen emulator places taken it is `localhost:PORT`, connected at the start and disconnected at the end.
   - The adb ports are on loopback only.
+  - A restart in the same process keeps the port and serial it has (upstream's `Restarts.adbPort`), ahead of `N`.
   - `--adb emulator` alone is as upstream has it: lowest free place, and an error when there is none.
 - Touches:
   - Upstream files changed:

@@ -33,7 +33,8 @@ dimming WRAP_CONTENT window with a list taller than the display (`FloatingTallAc
 `apksim://bottomsheet?kind=material|compose|plain[&rows=N]` (`BottomSheetActivity`) a bottom sheet over a screen that counts taps
 behind it: Material Components' BottomSheetDialog (the test app's only use of that library), Material 3's ModalBottomSheet, or a
 framework Dialog with BOTTOM gravity (`ci-smoke.sh` checks it ends at the navigation bar); its sheet has a "Count" button; `--feature dev.apksim.testapp.launch_overlay` has its
-Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: the first frame still comes). `snapshots/` has its screenshot-test specs
+Application add an empty 0x0 overlay window before any activity, and `--feature dev.apksim.testapp.frame_monitor` has it post a
+frame callback that posts itself again for as long as it lives, as performance SDKs do (`ci-smoke.sh`: the first frame still comes with either). `snapshots/` has its screenshot-test specs
   (`spec.json`: 5 screens × 16 combinations; `ci.json`, the CI's). Build with `./gradlew :app:assembleDebug` inside it. Its `uiserver` module is an instrumentation-only APK, a
   tool's on-device server in miniature, for `scripts/adb-check.py` (`./gradlew :uiserver:assembleDebug`). Its `peer` module
   (`dev.apksim.peer`, plain views, no libraries) is a second app for cross-app activities: an exported ANSWER activity that
@@ -66,9 +67,18 @@ Application add an empty 0x0 overlay window before any activity (`ci-smoke.sh`: 
   hands out the frames of `pattern.h264`, as libwebrtc has no software H.264), or `webrtc://whep?url=URL` plays a WHEP
   server's stream, e.g. go2rtc's `http://HOST:1984/api/webrtc?src=NAME` (`./gradlew :webrtc:assembleDebug`;
   `scripts/webrtc-check.py`, whose `--url` wants the same pattern from the server).
+  `webrtc://loopback?rotation=90&mirror=true` sends the frames with a rotation and shows them in libwebrtc's `SurfaceViewRenderer`;
+  `webrtc://views?rotation=90&mirror=true&flip=true` (`ViewsActivity`) shows one still picture through every way to a renderer: a
+  SurfaceTexture, a Surface, a SurfaceViewRenderer, a FrameListener, an encoder's Surface (with `--gles on`), an ImageReader, a view the app
+  turns itself, and, counted and not shown, a SurfaceTexture the app reads itself.
 
 The `minified` build type (`:app:assembleMinified`, `app/minified-rules.pro`) is the release build through R8 with the
 debug signing key: the only build here whose Compose classes are renamed (`scripts/ui-inspect-check.py --minified`).
+
+## The WebView tests
+`WebViewPageTest`, `WebViewFilesTest`, `WebViewInputTest`, `WebViewNavigationTest` and `WebViewNetworkTest` in `src/androidTest` skip themselves without the `-e` arguments
+`scripts/webview-check.py` gives them: they need a Mac's WebKit, and the last the servers of `scripts/webview-fixture.py`. `noNetworkForAnyAddress` needs an app
+without the INTERNET permission; the check makes one of the test app by changing that name in its binary manifest.
 
 ## The Android upgrade suite
 `src/androidTest/kotlin/dev/apksim/composeapp/upgrade/` (and its `upg_*` resources) is for moving the runtime to
@@ -90,7 +100,7 @@ so a failure on a newer runtime is either the platform's change (look it up in t
 ## Test APKs
 - `testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk`: the main regression app.
 - `apksim://nativegl` (`NativeSurfaceActivity`): views native code alone draws, a SurfaceView with a render thread's EGL frames and a TextureView with a software
-  buffer (`eglfixture.c`; native.md "Native EGL"). Run by `scripts/native-gl-check.py`; the label says why where there is no native EGL.
+  buffer (`eglfixture.c`; native.md "Native EGL"). `?draw=canvas` and `?draw=hardware`: the same pictures from `lockCanvas` and `lockHardwareCanvas` on the holder and the TextureView. `?draw=both`: native code and a Canvas draw each view in one turn, and the last one's picture stays. Run by `scripts/native-gl-check.py`; the label says why where there is no native EGL.
 - Its protocol and media screens, run by `scripts/media-protocols-check.py APK [--serial SERIAL] [--rules]` (by hand; not in CI
   yet: it needs a LAN address and the Mac's decoders): `apksim://grpc` (grpc-okhttp: unary, server and bidi streams, a
   failing status, a deadline, 300 KB; TLS and plain h2), `apksim://websocket` (OkHttp: text, binary, a burst, 200 KB,
@@ -131,15 +141,20 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   `expected.txt` has what a device gives, from the platform's documentation: not compared with an emulator yet.
   `scripts/manifest-fixture-check.sh`.
 - `testapks/replaced-class-fixture`: an activity each for GLSurfaceView, VideoView, ActivityGroup and TabActivity, one
-  with its own EGL code on a SurfaceView, one that checks what TextureViews and SurfaceViews show of it, one that notes what a SurfaceView's callbacks hear, one whose idle handlers throw, and a test APK that uses three of them in a test run and waits for idle while a thread draws into a TextureView; both APKs are committed.
+  with its own EGL code on a SurfaceView, one that checks what TextureViews and SurfaceViews show of it, one that notes what a SurfaceView's callbacks hear, one whose idle handlers throw,that plays a movie with each rotation into both kinds of view, and a test APK that uses three of them in a test run and waits for idle while a thread draws into a TextureView; both APKs are committed.
   `scripts/replaced-class-check.sh` (robolectric-overrides.md "Replaced shadows").
+- `testapks/kotlin-reflect-fixture`: a Kotlin enum read through kotlin-reflect in an app R8 has minified (all but the enum and
+  the activity renamed), kept by the rules Expo's modules have. Built by its `build.sh` (kotlinc and its own libraries, R8,
+  aapt2; unsigned), the APK committed. `scripts/kotlin-reflect-check.sh` (translator-and-caches.md "Kotlin's metadata").
 - `testapks/gaps-fixture`: an app that declares what apksim ignores (other processes, an isolated service, a shared user
-  id) and does one thing apksim lacks per `gapsfixture://NAME` link or `--feature gapsfixture.NAME`: `web-url`, `web-data`,
+  id) and does one thing apksim lacks per `gapsfixture://NAME` link or `--feature gapsfixture.NAME`: `web-url`, `web-file`,
   `web-post`..., `sms`, `recorder`, `missing`, `crash` (a native crash after missing functions), `syscall` (its own `svc #1`, which the loader does not rewrite),
-  `abort` (a missing function, then `abort()`), `no-library` (an UnsatisfiedLinkError), `throw`, `processes`. `gaps-fixture-quiet.apk` is the same code with nothing declared. Built by its `build.sh`, the APKs
+  `abort` (a missing function, then `abort()`), `gles-crash` and `gles-abort` (a library that draws with OpenGL ES and ignores that EGL failed; `scripts/gles-check.py --launch`), `gles-lookup` (one that asks `dlsym` for EGL and aborts without), `no-library` (an UnsatisfiedLinkError), `throw`, `processes`. `gaps-fixture-quiet.apk` is the same code with nothing declared. Built by its `build.sh`, the APKs
   committed. `scripts/known-gaps-check.py` (robolectric-overrides.md "Known gaps").
 - `testapks/webview-fixture`: one activity with a WebView, told what to do by `fixture-web://COMMAND?a=...` links and
-  printing every callback as a `FIX ...` line. Not committed built: `scripts/webview-check.sh` builds it (browser.md "Checks").
+  printing every callback as a `FIX ...` line. Not committed built: `scripts/webview-engine-check.sh` builds it (browser.md "Checks").
+- `testapks/focus-fixture`: a grid of three rows of three focusable Views that log which one is focused or clicked; only
+  `cell12` handles a key itself, the up arrow. Built by its `build.sh`, the APK committed. `scripts/focus-check.py` (control-commands.md, `touchmode`).
 - `testapks/fd-fixture`: a small native library (`libfdfixture.so`) that opens, reads, writes and closes raw descriptors
   and tells which inode one has open, for `DescriptorOwnershipTest`. Built by its `build.sh` (needs the NDK) into the
   test app's `jniLibs`, committed there.
@@ -160,8 +175,12 @@ so a failure on a newer runtime is either the platform's change (look it up in t
   `work/flutter-fixture/` with a pinned Flutter SDK (version, revision and SHA-256 in the script), whose settings and
   caches stay in `work/flutter-sdk` (`FLUTTER_SDK_ROOT` to share one between worktrees). `make-assets.py` made its
   pictures and its font of blocks. Its expected values come from Flutter's documentation and source: not compared with
-  an emulator yet. `scripts/flutter-check.py`.
-- `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests").
+  an emulator yet. `scripts/flutter-check.py`; in CI on the Linux image (scripts-docs-ci.md "Flutter in CI", which caches the APKs).
+- `apksim://nativepace` (`NativePaceActivity`): while a color animates, 20 frames of AChoreographer's on a thread of native code's own, how long the main thread's ALooper takes to run a ready descriptor's callback, 20
+  frames on the main thread, and the display's refresh rate, as text (`loaderfixture.c`). `?crash`: 20 of the main thread's while every other Java frame throws; `?touch`: whether an
+  unbuffered touch request of the upper half's is still set when the lower half gets its DOWN. Run by `scripts/native-pace-check.py`.
+- `testapks/loader-fixture`: a native library of loader and bionic checks inside the test app (see "Instrumentation tests"). `codefixture.c`
+  beside it is a library of its own, `libcodefixture.so` (`CodeFixture`): reading `CTR_EL0`, running code it has written, and writing to Android's log.
 
 ## Comparing with the emulator
 `ApksimCmp36` is an API 36 AVD (Pixel 2 profile, so no cutout) set with `adb shell wm size 822x1782` and
@@ -207,6 +226,15 @@ See docs/conformance.md "Visual and motion checks".
 ## Wear Compose
 
 `testapks/wearapp` builds separately so the phone test app has no Wear dependencies.
-`MainActivity` uses the shared library, `ModernActivity` uses `rememberAmbientModeManager`.
-Both keep the same list state through ambient. See the fixture README for commands.
+`MainActivity` uses the shared library, `ModernActivity` uses `rememberAmbientModeManager`; both keep the same list state
+through ambient. `ButtonsActivity` uses the Wear Input library, which asks the shared library's stand-in (`WearableSharedLib`, version 1; `WearableInputDevice`) for
+the buttons: the crown (STEM_PRIMARY, three o'clock) and one more (STEM_1, four o'clock), on every watch. At version 0
+it said nothing was known of them (count -1). A device without `FEATURE_WATCH` has none. No watch was measured,
+and the buttons cannot be configured. Version 1 also promises `RotaryEncoderHelper`, which the older
+com.google.android.support:wearable reads the crown through (below 1 it reports no rotary input at all); 2 would promise
+`WearableDisplayHelper`, which is missing. A square display starts as ROTATION_0 in an app, in a test run and after `size`
+(`DeviceControls.naturalRotation`): Robolectric calls it turned, and the library then moves the buttons a quarter turn.
+See the fixture README for commands.
 `MeasureActivity` shows what Health Services' client is told (health-services.md).
+`CounterTile`, `ClockTile`, `BrokenTile` and `DeepTile` are its tiles (wear-tiles.md).
+`EagerTile` is one more, which asks for an update of itself in every request.

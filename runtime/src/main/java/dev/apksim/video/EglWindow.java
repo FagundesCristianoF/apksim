@@ -17,18 +17,15 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * An EGL window surface on a TextureView or a SurfaceView. EGL has no window to draw into here, so the surface is a pbuffer
- * (ShadowSimEGL14), and each swap reads it back and publishes it to the view ({@link VideoSurfaces}), as the display would
- * take the buffer on a device (issue 900). A window whose view changed size gets a pbuffer of the new size after
+ * An EGL window surface on a TextureView or a SurfaceView, or on an encoder's input Surface ({@link InputSurface}). EGL has no
+ * window to draw into here, so the surface is a pbuffer (ShadowSimEGL14), and each swap reads it back and publishes it to the
+ * view or the encoder ({@link VideoSurfaces}), as the display would take the buffer on a device (issue 900). A window whose view changed size gets a pbuffer of the new size after
  * a swap, under the handle the app has.
  */
 public final class EglWindow {
   private static final int EGL_DRAW = 0x3059;
   private static final int EGL_READ = 0x305A;
   private static final int GL_BACK = 0x0405;
-
-  /** Pictures in rotation: one being filled, the one published, and the last two the view recorded ({@link VideoSurfaces}). */
-  private static final int POOL = 4;
 
   /** Open windows, by the handle the app has. */
   private static final Map<Long, EglWindow> WINDOWS = new ConcurrentHashMap<>();
@@ -43,10 +40,11 @@ public final class EglWindow {
   private volatile long pbuffer;
   private int width;
   private int height;
-  private final Bitmap[] pool = new Bitmap[POOL];
-  private int next;
+  private final PicturePool pictures = new PicturePool();
   private ByteBuffer pixels;
   private boolean closed;
+  /** eglPresentationTimeANDROID's, in nanoseconds: for every swap from then on, as on a device. */
+  private volatile long time = InputSurface.NOW;
 
   private EglWindow(SurfaceTexture texture, long display, long config, boolean noAlpha, long handle, int[] size) {
     this.texture = texture;
@@ -59,7 +57,7 @@ public final class EglWindow {
     height = size[1];
   }
 
-  /** The size of the buffers a producer gets from a view's [texture], {width, height}, or null while no view with a size shows it. */
+  /** The size of the buffers a producer gets from a view's or an encoder's [texture], {width, height}, or null while no view with a size shows it. */
   public static int[] size(SurfaceTexture texture) {
     int[] size = VideoSurfaces.bufferSize(texture);
     if (size == null) size = VideoSurfaces.viewSize(texture);
@@ -86,6 +84,19 @@ public final class EglWindow {
       if (w.pbuffer == pbuffer) return w.handle;
     }
     return pbuffer;
+  }
+
+  /** The time of what surface [handle] shows with its next swaps, if it is a window. */
+  public static void time(long handle, long ns) {
+    EglWindow w = WINDOWS.get(handle);
+    if (w != null) w.time = ns;
+  }
+
+  /** Before a swap: waits while an encoder has more pictures than its app takes from it. No lock is held, so that all else goes on. */
+  public static void awaitRoom(long handle) {
+    EglWindow w = WINDOWS.get(handle);
+    InputSurface input = w == null ? null : InputSurface.of(w.texture);
+    if (input != null) input.awaitRoom();
   }
 
   /**
@@ -121,23 +132,21 @@ public final class EglWindow {
     closed = true;
     DirectBuffers.free(pixels);
     pixels = null;
-    for (int i = 0; i < POOL; i++) {
-      if (pool[i] != null) VideoSurfaces.retire(pool[i]);
-      pool[i] = null;
-    }
+    pictures.retire();
   }
 
   private synchronized void present() {
     View view = VideoSurfaces.viewOf(texture);
-    if (closed || view == null) return;
+    boolean encoded = view == null && InputSurface.of(texture) != null;
+    if (closed || view == null && !encoded) return;
     long draw = pbuffer;
     if (current(EGL_DRAW) != draw) return;
     long read = current(EGL_READ);
     // glReadPixels reads the context's read surface, which the app may have made another one.
     if (read != draw && !makeCurrent(draw, draw)) return;
-    boolean opaque = noAlpha || (view instanceof SurfaceView s ? !ShadowSimSurfaceView.translucent(s) : view.isOpaque());
+    boolean opaque = noAlpha || encoded || (view instanceof SurfaceView s ? !ShadowSimSurfaceView.translucent(s) : view.isOpaque());
     Bitmap picture = read(opaque);
-    if (picture != null) VideoSurfaces.publish(texture, picture);
+    if (picture != null) VideoSurfaces.publish(texture, picture, time);
     int[] size = size(texture);
     if (size != null && (size[0] != width || size[1] != height)) resize(size);
     if (read != draw) makeCurrent(pbuffer, read);
@@ -193,9 +202,7 @@ public final class EglWindow {
       MemorySegment.copy(top, 0, px, ValueLayout.JAVA_INT, up, width);
       MemorySegment.copy(bottom, 0, px, ValueLayout.JAVA_INT, down, width);
     }
-    int slot = VideoSurfaces.spare(pool, next, width, height);
-    next = (slot + 1) % POOL;
-    Bitmap b = pool[slot];
+    Bitmap b = pictures.spare(width, height);
     b.copyPixelsFromBuffer(pixels);
     return b;
   }

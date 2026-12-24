@@ -314,23 +314,16 @@ int impl_asprintf(char **out, const char *f, AVaList *v) {
   return *out ? n : -1;
 }
 int impl_printf(const char *f, AVaList *v) { return impl_fprintf(stdout, f, v); }
-static const char *log_level(int p) {
-  static const char *names = "??VDIWEF";
-  static char s[2];
-  s[0] = p >= 0 && p < 8 ? names[p] : '?';
-  return s;
-}
 int impl_log_print(int prio, const char *tag, const char *f, AVaList *v) {
   char buf[4096];
   a_vsnprintf(buf, sizeof buf, f, v);
-  fprintf(stderr, "%s/%s: %s\n", log_level(prio), tag ? tag : "", buf);
-  return 1;
+  return bionic_log(prio, tag, buf);
 }
 void impl_log_assert(const char *cond, const char *tag, const char *f, AVaList *v) {
   char buf[4096];
   if (f) a_vsnprintf(buf, sizeof buf, f, v);
   else strcpy(buf, "assertion failed");
-  fprintf(stderr, "F/%s: %s\n", tag ? tag : "", buf);
+  bionic_log(7, tag, buf);
   abort();
 }
 int impl_snprintf_chk(char *b, size_t n, int flag, size_t dst, const char *f, AVaList *v) { return a_vsnprintf(b, n, f, v); }
@@ -360,44 +353,59 @@ static int s_log_vprint(int prio, const char *tag, const char *f, AVaList *v) {
   AVaList c = *v;
   return impl_log_print(prio, tag, f, &c);
 }
-static int s_log_write(int prio, const char *tag, const char *msg) {
-  fprintf(stderr, "%s/%s: %s\n", log_level(prio), tag ? tag : "", msg ? msg : "");
-  return 1;
-}
-/** How many arguments the scanf format [f] stores through, or a few more when it is not well formed. */
-static size_t scan_targets(const char *f) {
-  size_t n = 0;
+static int s_log_write(int prio, const char *tag, const char *msg) { return bionic_log(prio, tag, msg); }
+// How many pointers a call with the scanf format [f] has: one for each conversion but %% and %*. A Mac also takes a position
+// (%2$d), and what has none goes on after the last one given: the highest, and one for each without a position, is enough.
+// -1 for a position past 99.
+static int scan_pointers(const char *f) {
+  int n = 0, most = 0;
   while ((f = strchr(f, '%'))) {
-    if (*++f == '%') { f++; continue; }
-    n += *f != '*';
-    f += strspn(f, "*0123456789hljqtzLm");
-    if (*f != '[') continue;
-    f += f[1] == '^' ? 2 : 1;
-    if (*f == ']') f++;                    // the first one belongs to the set, as a '%' in it does
-    f += strcspn(f, "]");
+    int number = 0, position = 0, skipped = 0;
+    for (f++; *f && strchr("0123456789$*'hlLqjtzm", *f); f++) {
+      if (*f >= '0' && *f <= '9') number = number > 99 ? number : number * 10 + *f - '0';
+      else if (*f == '$') position = number, number = 0;
+      else if (*f == '*') skipped = 1;
+    }
+    if (!*f) break;
+    if (*f == '[') {  // up to its ], which as the first of the set is one of it
+      f += f[1] == '^' ? 2 : 1;
+      if (*f) f = strchr(f + 1, ']');
+      if (!f || !*f) f = "";
+    } else if (*f == '%') {
+      skipped = 1;
+    }
+    if (position > 99) return -1;
+    if (position > most) most = position;
+    if (!skipped && !position) n++;
+    if (*f) f++;
   }
-  return n;
+  return most ? most + n : n;
 }
-// Every argument is a pointer, so the host's va_list on a Mac (the 8-byte slots of the stack) is an array of them.
-// The format says how many: 12 were passed on once, and a UUID read byte by byte takes 17.
-#define SCAN(v, f, call)                                                                                        \
-  size_t n = scan_targets(f);                                                                                   \
-  void *slots[n + 1];                                                                                           \
-  for (size_t i = 0; i < n; i++) slots[i] = (void *)va_gr(v);                                                   \
-  va_list ap = (va_list)slots;                                                                                  \
-  return call
-int impl_sscanf(const char *s, const char *f, AVaList *v) { SCAN(v, f, vsscanf(s, f, ap)); }
+/** Scans [s], or [in], over an AAPCS argument list: Apple's va_list is the address of the arguments, 8 bytes each. */
+static int a_scan(const char *s, FILE *in, const char *f, AVaList *v) {
+  int n = scan_pointers(f);
+  void *few[32], **p = n > 32 ? malloc((size_t)n * sizeof *p) : few;
+  if (n < 0 || !p) {
+    bionic_set_errno(n < 0 ? EINVAL : ENOMEM);
+    return EOF;
+  }
+  for (int i = 0; i < n; i++) p[i] = (void *)va_gr(v);
+  int r = in ? vfscanf(in, f, (va_list)(void *)p) : vsscanf(s, f, (va_list)(void *)p);
+  if (p != few) free(p);
+  return r;
+}
+int impl_sscanf(const char *s, const char *f, AVaList *v) { return a_scan(s, NULL, f, v); }
 THUNK(sscanf_thunk, 2, impl_sscanf)
 int s_vsscanf(const char *s, const char *f, AVaList *v) { AVaList c = *v; return impl_sscanf(s, f, &c); }
-int impl_fscanf(FILE *in, const char *f, AVaList *v) { SCAN(v, f, vfscanf(bionic_file(in), f, ap)); }
+int impl_fscanf(FILE *in, const char *f, AVaList *v) { return a_scan(NULL, bionic_file(in), f, v); }
 THUNK(fscanf_thunk, 2, impl_fscanf)
-// Android's syslog goes to the log; here to stderr, like __android_log_print. libSystem's would read the arguments
+// Android's syslog goes to the log, like __android_log_print. libSystem's would read the arguments
 // the Apple way and crash (libwebrtc logs through it).
 void impl_syslog(int prio, const char *f, AVaList *v) {
   char buf[4096];
   a_vsnprintf(buf, sizeof buf, f, v);
   static const char android_prio[8] = {7, 7, 7, 6, 5, 4, 4, 3};  // LOG_EMERG..LOG_DEBUG -> F F F E W I I D
-  fprintf(stderr, "%s/syslog: %s\n", log_level(android_prio[prio & 7]), buf);
+  bionic_log(android_prio[prio & 7], "syslog", buf);
 }
 THUNK(syslog_thunk, 2, impl_syslog)
 static void s_vsyslog(int prio, const char *f, AVaList *v) {
@@ -405,7 +413,7 @@ static void s_vsyslog(int prio, const char *f, AVaList *v) {
   impl_syslog(prio, f, &c);
 }
 
-// Android's log buffers (main, crash, ...) are all stderr here.
+// Android's log buffers (main, crash, ...) are all one here.
 int impl_log_buf_print(int buf, int prio, const char *tag, const char *f, AVaList *v) { return impl_log_print(prio, tag, f, v); }
 THUNK(log_buf_print_thunk, 4, impl_log_buf_print)
 static int s_log_buf_write(int buf, int prio, const char *tag, const char *msg) { return s_log_write(prio, tag, msg); }
@@ -1130,24 +1138,23 @@ static int s_getschedparam(pthread_t t, int *policy, int *param) {
 }
 static int s_atfork(void (*a)(void), void (*b)(void), void (*c)(void), void *d) { return 0; }
 // As Process.myTid and /proc/self/task have it (devicepaths.c): the main thread's is the process's id.
-static long (*thread_number)(void);
-static long (*thread_number_of)(pthread_t);
+static long (*thread_number)(void), (*thread_number_of)(pthread_t);
 __attribute__((constructor)) static void find_thread_number(void) {
   thread_number = (long (*)(void))dlsym(RTLD_DEFAULT, "apksim_thread_id");  // that library is in the process from its start
   thread_number_of = (long (*)(pthread_t))dlsym(RTLD_DEFAULT, "apksim_thread_id_of");
   name_thread = (int (*)(pthread_t, const char *))dlsym(RTLD_DEFAULT, "apksim_name_thread");
   thread_name = (int (*)(pthread_t, char *))dlsym(RTLD_DEFAULT, "apksim_thread_name");
 }
-static long s_gettid(void) {
+long bionic_gettid(void) {
   if (thread_number) return thread_number();
   uint64_t id;
   pthread_threadid_np(NULL, &id);
   return (long)id;
 }
-static int s_pthread_gettid_np(pthread_t t) {
-  if (thread_number_of) return (int)thread_number_of(t);
+long bionic_gettid_of(pthread_t t) {
+  if (thread_number_of) return thread_number_of(t);
   uint64_t id;
-  return pthread_threadid_np(t, &id) ? -1 : (int)id;
+  return pthread_threadid_np(t, &id) ? -1 : (long)id;
 }
 
 // ---------------------------------------------------------------- files
@@ -2015,7 +2022,7 @@ static const Entry table[] = {
     E("sem_unlink", s_sem_unlink),
     E("pthread_create", s_pthread_create), E("pthread_detach", s_pthread_detach), E("pthread_join", s_pthread_join), E("pthread_setname_np", s_pthread_setname), E("pthread_getname_np", s_pthread_getname), E("pthread_setschedparam", s_setschedparam), E("setpriority", s_setpriority), E("getpriority", s_getpriority),
     E("pthread_getschedparam", s_getschedparam), E("sched_setaffinity", s_sched_setaffinity), E("sched_getaffinity", s_sched_getaffinity), E("__sched_cpucount", s_sched_cpucount), E("sched_getcpu", s_sched_getcpu),
-    E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", s_gettid), E("pthread_gettid_np", s_pthread_gettid_np),
+    E("pthread_atfork", s_atfork), E("__register_atfork", s_atfork), E("gettid", bionic_gettid),
     E("funopen64", funopen),  // its offsets are 64-bit in both names, as funopen's are here
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("fstatat64", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
     E("access", s_access), E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("openat64", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("lseek", s_lseek64), E("mkostemp", s_mkostemp), E("mkostemp64", s_mkostemp), E("mkostemps", s_mkostemps), E("mkostemps64", s_mkostemps), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
@@ -2060,6 +2067,8 @@ void *bionic_lookup(const char *name) {
   if (wide) return wide;
   void *libc = libc_lookup(name);
   if (libc) return libc;
+  void *fts = fts_lookup(name);
+  if (fts) return fts;
   void *graphics = jnigraphics_lookup(name);
   if (graphics) return graphics;
   void *assets = assets_lookup(name);
@@ -2068,10 +2077,8 @@ void *bionic_lookup(const char *name) {
   if (looper) return looper;
   void *atrace = atrace_lookup(name);
   if (atrace) return atrace;
-#ifdef __aarch64__
   void *gl = nativegl_lookup(name);
   if (gl) return gl;
-#endif
   void *shared = sharedmem_lookup(name);
   if (shared) return shared;
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {

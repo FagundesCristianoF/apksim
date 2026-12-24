@@ -3490,7 +3490,7 @@ final class Session {
   /** What only a simulated device has (issue 626): refused in a device session, with a word on why. */
   static final java.util.Set<String> SIMULATOR_ONLY = java.util.Set.of("device", "viewport", "window", "camera", "sensor", "sysfs",
       "fold", "inspect", "rec", "keep", "appearance", "locale", "fontscale", "animscale", "permission", "audio", "video",
-      "rotary", "ambient", "detach", "attach", "handoff");
+      "rotary", "ambient", "detach", "attach", "handoff", "tile");
 
   /** The bridge's command line: this JVM's java and class path, which have DeviceBridge. */
   private List<String> deviceCommand(Path apk) throws IOException {
@@ -3653,7 +3653,7 @@ final class Session {
     if (t.matches("touch (down|move|up|cancel) " + NUM + " " + NUM)) return t;
     if (t.matches("wheel " + NUM + " " + NUM + " " + NUM)) return t;
     if (t.matches("rotary " + NUM)) return t;
-    if (t.matches("ambient (on( burnin)?( lowbit)?|off)")) return t;
+    if (t.matches("ambient (on( burnin| lowbit){0,2}|off)")) return t;
     if (t.matches("key [A-Z0-9_]{1,24}( [1-9])?( (ctrl|shift|alt|meta)){0,4}")) return t;
     if (t.matches("back|home|resume")) return t;
     // The tab's display pace (SimWindow.remoteVsync): only how this tab's instance times its frames.

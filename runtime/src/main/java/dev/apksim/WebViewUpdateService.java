@@ -1,16 +1,23 @@
 package dev.apksim;
 
+import android.app.Application;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.webkit.IWebViewUpdateService;
 import android.webkit.WebViewProviderInfo;
 import android.webkit.WebViewProviderResponse;
 
-/** One fixed provider for framework queries during WebView preloading. Pages are the engine's of dev.apksim.web. */
+/**
+ * One fixed provider for framework queries during WebView preloading, and for WebView's own answer whichever engine draws the
+ * pages (WebViews.webKit), which load without it.
+ */
 final class WebViewUpdateService implements IWebViewUpdateService {
+  private final Application app;
   private final PackageInfo provider;
   private final android.os.Binder binder = new android.os.Binder();
 
-  WebViewUpdateService(PackageInfo provider) {
+  WebViewUpdateService(Application app, PackageInfo provider) {
+    this.app = app;
     this.provider = provider;
     binder.attachInterface(this, "android.webkit.IWebViewUpdateService");
   }
@@ -18,10 +25,15 @@ final class WebViewUpdateService implements IWebViewUpdateService {
   @Override public android.os.IBinder asBinder() { return binder; }
   @Override public String getCurrentWebViewPackageName() { return provider.packageName; }
 
-  /** With its signer, as WebView's own answer: WebViewFactory compares it with the installed package's. */
+  /** With its signer, which a device's names too, and which WebViewFactory compares with the installed package's. Read when asked for, not at the launch. */
   @Override public PackageInfo getCurrentWebViewPackage() {
-    PackageInfo current = android.webkit.WebView.getCurrentWebViewPackage();
-    return current != null ? current : provider;
+    if (provider.signingInfo != null || provider.signatures != null) return provider;
+    try {
+      return app.getPackageManager().getPackageInfo(provider.packageName, PackageManager.GET_META_DATA
+          | PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES);
+    } catch (PackageManager.NameNotFoundException e) {
+      return provider;
+    }
   }
 
   @Override public WebViewProviderResponse waitForAndGetProvider() {

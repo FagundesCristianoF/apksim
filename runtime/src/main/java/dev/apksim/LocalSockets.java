@@ -35,6 +35,18 @@ import org.robolectric.shadows.ShadowLinux;
 public final class LocalSockets {
   private static final Map<String, Server> BOUND = new ConcurrentHashMap<>();
   private static final Map<FileDescriptor, Server> BY_FD = new ConcurrentHashMap<>();
+  /** The descriptors of closed servers, for Os.poll. */
+  private static final Set<FileDescriptor> CLOSED =
+      java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+  /**
+   * The descriptors {@link ShadowSimLocalSocket} gave out, with their sockets: Os.poll, recvfrom and sendto on them go
+   * to {@link SocketIo}.
+   */
+  private static final Map<FileDescriptor, Socket> CONNECTIONS =
+      java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+  /** The connected sockets, for {@link #closeOwned}. */
+  private static final Set<ShadowSimLocalSocket> CONNECTED =
+      java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
   /** Local ports of connections made for adb forwards: their peer is the shell user, as adbd's are on a device. */
   private static final Set<Integer> FROM_ADB = ConcurrentHashMap.newKeySet();
   private static final int SHELL_UID = 2000;
@@ -47,6 +59,7 @@ public final class LocalSockets {
     final ServerSocketChannel channel;
     final Selector selector;
     final FileDescriptor fd = new FileDescriptor();
+    final ClassLoader owner = Thread.currentThread().getContextClassLoader();  // see closeOwned
 
     Server(String name) throws IOException {
       this.name = name;
@@ -64,9 +77,13 @@ public final class LocalSockets {
     /** Whether a connection is waiting, after waiting up to timeoutMs for one (-1: for ever, 0: not at all). */
     synchronized boolean ready(int timeoutMs) throws IOException {
       if (!channel.isOpen()) return false;
-      int n = timeoutMs == 0 ? selector.selectNow() : selector.select(Math.max(0, timeoutMs));
-      selector.selectedKeys().clear();
-      return n > 0;
+      try {
+        int n = timeoutMs == 0 ? selector.selectNow() : selector.select(Math.max(0, timeoutMs));
+        selector.selectedKeys().clear();
+        return n > 0;
+      } catch (java.nio.channels.ClosedSelectorException e) {
+        return false;  // closed meanwhile, the channel first: accept then throws an IOException, and poll says POLLNVAL
+      }
     }
 
     Socket accept() throws IOException {
@@ -85,6 +102,7 @@ public final class LocalSockets {
 
     void close() throws IOException {
       BOUND.remove(name, this);
+      CLOSED.add(fd);
       BY_FD.remove(fd);
       channel.close();
       selector.close();
@@ -92,6 +110,7 @@ public final class LocalSockets {
   }
 
   static Server listen(String name) throws IOException {
+    if (LiveInstrumentation.killed(Thread.currentThread().getContextClassLoader())) throw new IOException("socket closed: " + name);
     Server s = new Server(name);
     if (BOUND.putIfAbsent(name, s) != null) {
       s.channel.close();
@@ -99,6 +118,10 @@ public final class LocalSockets {
       throw new IOException("Address already in use: " + name);
     }
     BY_FD.put(s.fd, s);
+    if (LiveInstrumentation.killed(s.owner)) {  // meanwhile: closeOwned saw it bound, or this sees the kill
+      s.close();
+      throw new IOException("socket closed: " + name);
+    }
     return s;
   }
 
@@ -113,12 +136,31 @@ public final class LocalSockets {
     return s != null;
   }
 
+  /** Closes the servers that threads of LOADER's code opened, and their connections: an instrumentation's, when it is killed. */
+  static void closeOwned(ClassLoader loader) {
+    for (Server s : BOUND.values()) if (s.owner == loader) close(s.name, s::close);
+    ShadowSimLocalSocket[] connected = CONNECTED.toArray(new ShadowSimLocalSocket[0]);
+    for (ShadowSimLocalSocket s : connected) if (s.owner == loader) close("connection", s::close);
+  }
+
+  private interface Closing {
+    void close() throws IOException;
+  }
+
+  private static void close(String what, Closing c) {
+    try {
+      c.close();
+    } catch (IOException e) {
+      System.err.println("[apksim] local socket " + what + ": " + e);
+    }
+  }
+
   /** A connection to the socket bound to NAME, or an IOException as connect() gives when nothing listens. */
   static Socket connect(String name, boolean fromAdb) throws IOException {
     Server s = BOUND.get(name);
     if (s == null || !s.channel.isOpen()) throw new IOException("Connection refused: no local socket named " + name);
     // Bound first, so the port is marked before the server can accept the connection and ask who it is from.
-    Socket c = new Socket();
+    Socket c = new Socket();  // not a channel's, which closes when a thread that uses it is interrupted
     c.bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0));
     int port = c.getLocalPort();
     if (fromAdb) FROM_ADB.add(port);
@@ -157,7 +199,7 @@ public final class LocalSockets {
       Socket c = server.accept();
       LocalSocket s = new LocalSocket();
       ShadowSimLocalSocket shadow = Shadow.extract(s);
-      shadow.attach(c, FROM_ADB.remove(c.getPort()));
+      shadow.attach(c, FROM_ADB.remove(c.getPort()), server.owner);
       return s;
     }
 
@@ -176,17 +218,25 @@ public final class LocalSockets {
   public static class ShadowSimLocalSocket {
     private Socket socket;
     private boolean shellPeer;
+    private ClassLoader owner;  // see closeOwned
     private boolean closed;
+    private FileDescriptor fd;
 
-    void attach(Socket s, boolean shell) {
+    void attach(Socket s, boolean shell, ClassLoader loader) throws IOException {
       socket = s;
       shellPeer = shell;
+      owner = loader;
+      CONNECTED.add(this);
+      if (LiveInstrumentation.killed(loader)) {
+        close();
+        throw new IOException("socket closed");
+      }
     }
 
     @Implementation
     protected void connect(LocalSocketAddress endpoint) throws IOException {
       if (socket != null) throw new IOException("already connected");
-      socket = LocalSockets.connect(endpoint.getName(), false);
+      attach(LocalSockets.connect(endpoint.getName(), false), false, Thread.currentThread().getContextClassLoader());
     }
 
     @Implementation
@@ -204,14 +254,30 @@ public final class LocalSockets {
       return socket;
     }
 
+    // Closing either stream closes the socket, as on a device: with its descriptor, which would keep the connection open.
     @Implementation
     protected InputStream getInputStream() throws IOException {
-      return open().getInputStream();
+      return new java.io.FilterInputStream(open().getInputStream()) {
+        @Override
+        public void close() throws IOException {
+          ShadowSimLocalSocket.this.close();
+        }
+      };
     }
 
     @Implementation
     protected OutputStream getOutputStream() throws IOException {
-      return open().getOutputStream();
+      return new java.io.FilterOutputStream(open().getOutputStream()) {
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException {
+          out.write(b, off, len);  // whole: the filter's own goes byte by byte
+        }
+
+        @Override
+        public void close() throws IOException {
+          ShadowSimLocalSocket.this.close();
+        }
+      };
     }
 
     /** adb's connections come from the shell user (2000), as through adbd; the app's own from the app. */
@@ -223,7 +289,11 @@ public final class LocalSockets {
 
     @Implementation
     protected void close() throws IOException {
-      closed = true;
+      synchronized (this) {
+        closed = true;
+        CONNECTED.remove(this);
+        if (fd != null && fd.valid()) Descriptors.close(fd);  // first: it keeps the connection open as the socket's own does
+      }
       if (socket != null) socket.close();
     }
 
@@ -278,15 +348,40 @@ public final class LocalSockets {
     @Implementation
     protected void setSendBufferSize(int n) {}
 
+    /**
+     * A number of its own for the connection, closed with the socket: null before it is connected and after close, as
+     * LocalSocketImpl's. It was always null, so a server that reads its connections with Os.recvfrom to bound the wait
+     * failed at the first one.
+     */
     @Implementation
-    protected FileDescriptor getFileDescriptor() {
-      return null;
+    protected synchronized FileDescriptor getFileDescriptor() {
+      if (closed || socket == null || socket.isClosed()) return null;
+      if (fd == null) {
+        try {
+          fd = Descriptors.owning(Descriptors.dup(descriptor(socket)));
+        } catch (ReflectiveOperationException | IOException e) {
+          throw new IllegalStateException("apksim: a local socket's descriptor", e);
+        }
+        CONNECTIONS.put(fd, socket);
+      }
+      return fd;
+    }
+
+    /** The JDK's own: an accepted socket is a channel's, and a client's has a SocketImpl. */
+    private static FileDescriptor descriptor(Socket socket) throws ReflectiveOperationException {
+      Object channel = socket.getChannel();
+      java.lang.reflect.Field f = channel != null ? channel.getClass().getDeclaredField("fd") : Socket.class.getDeclaredField("impl");
+      f.setAccessible(true);
+      if (channel != null) return (FileDescriptor) f.get(channel);
+      java.lang.reflect.Method m = java.net.SocketImpl.class.getDeclaredMethod("getFileDescriptor");
+      m.setAccessible(true);
+      return (FileDescriptor) m.invoke(f.get(socket));
     }
   }
 
   /**
-   * Os.poll on a LocalServerSocket's descriptor: readable once a connection waits. Other descriptors keep what
-   * Robolectric gives, and a mix waits on the servers only.
+   * Os.poll on a LocalServerSocket's descriptor, readable once a connection waits, and on a LocalSocket's. Other
+   * descriptors keep what Robolectric gives, and a mix waits on the local sockets only.
    */
   @Implements(className = "libcore.io.Linux", isInAndroidSdk = false, minSdk = 26)
   public static class ShadowSimLinux extends ShadowLinux {
@@ -776,10 +871,46 @@ public final class LocalSockets {
       }
     }
 
+    /** What Os.recvfrom calls, with an array or a direct buffer; a stream's sender has no address to report. */
+    @Implementation
+    protected int recvfromBytes(FileDescriptor fd, Object buffer, int offset, int count, int flags, InetSocketAddress from)
+        throws android.system.ErrnoException {
+      return SocketIo.receive(fd, view(buffer, offset, count), flags, timeout(fd, "recvfrom"));
+    }
+
+    /** What Os.sendto calls. A connected stream takes no address (Linux ignores one). */
+    @Implementation
+    protected int sendtoBytes(FileDescriptor fd, Object buffer, int offset, int count, int flags, InetAddress to, int port)
+        throws android.system.ErrnoException {
+      return SocketIo.send(fd, view(buffer, offset, count), flags, timeout(fd, "sendto"));
+    }
+
+    @Implementation
+    protected int sendtoBytes(FileDescriptor fd, Object buffer, int offset, int count, int flags, java.net.SocketAddress to)
+        throws android.system.ErrnoException {
+      return SocketIo.send(fd, view(buffer, offset, count), flags, timeout(fd, "sendto"));
+    }
+
+    private static java.nio.ByteBuffer view(Object buffer, int offset, int count) {
+      return buffer instanceof byte[] b ? java.nio.ByteBuffer.wrap(b, offset, count) : ((java.nio.ByteBuffer) buffer).slice(offset, count);
+    }
+
+    /** How long a call on a connection's descriptor may wait, in ms: what setSoTimeout said, or 0 for ever. */
+    private static int timeout(FileDescriptor fd, String fn) throws android.system.ErrnoException {
+      requireValid(fd, fn);
+      Socket s = CONNECTIONS.get(fd);
+      if (s == null) throw new android.system.ErrnoException(fn, OsConstants.ENOTSOCK);
+      try {
+        return s.getSoTimeout();
+      } catch (java.net.SocketException e) {
+        throw new android.system.ErrnoException(fn, OsConstants.EBADF);
+      }
+    }
+
     @Implementation
     protected int poll(StructPollfd[] fds, int timeoutMs) throws android.system.ErrnoException {
       boolean any = false;
-      for (StructPollfd p : fds) any |= p.fd != null && BY_FD.containsKey(p.fd);
+      for (StructPollfd p : fds) any |= p.fd != null && (BY_FD.containsKey(p.fd) || CONNECTIONS.containsKey(p.fd) || CLOSED.contains(p.fd));
       if (!any) return original(fds, timeoutMs);
       long end = timeoutMs < 0 ? Long.MAX_VALUE : System.nanoTime() + timeoutMs * 1_000_000L;
       while (true) {
@@ -788,6 +919,14 @@ public final class LocalSockets {
         for (StructPollfd p : fds) {
           p.revents = 0;
           Server s = p.fd == null ? null : BY_FD.get(p.fd);
+          if (s == null && p.fd != null && CONNECTIONS.containsKey(p.fd)) {
+            ours++;
+            p.revents = (short) SocketIo.poll(p.fd, p.events, 0);
+            if (p.revents != 0) ready++;
+          } else if (s == null && p.fd != null && CLOSED.contains(p.fd)) {
+            p.revents = (short) OsConstants.POLLNVAL;  // not 0 at once: a loop that polls again would take a whole core
+            ready++;
+          }
           if (s == null) continue;
           ours++;
           try {
@@ -806,10 +945,14 @@ public final class LocalSockets {
         if (ready > 0 || ours == 0) return ready;
         long left = end - System.nanoTime();
         if (left <= 0) return 0;
-        // One server waits on its selector; several take turns in short slices.
+        // One server waits on its selector, one connection in poll(2); several take turns in short slices.
         int slice = (int) Math.min(ours == 1 ? Integer.MAX_VALUE : 20, Math.max(1, left / 1_000_000L));
         for (StructPollfd p : fds) {
           Server s = p.fd == null ? null : BY_FD.get(p.fd);
+          if (s == null && p.fd != null && CONNECTIONS.containsKey(p.fd)) {
+            // In slices, so a close from another thread is seen: it leaves the number to the next file.
+            if (SocketIo.poll(p.fd, p.events, Math.min(slice, 100)) != 0 || ours == 1) break;
+          }
           if (s == null) continue;
           try {
             if (s.ready(timeoutMs < 0 && ours == 1 ? -1 : slice)) break;
@@ -900,6 +1043,23 @@ public final class LocalSockets {
     }
 
     /**
+     * A pipe of the host's. Robolectric's is a file both ends have open, and a reader that had caught up with the
+     * writer was told that the content had ended. Beside other apps it stays a file, which is what can go to another
+     * app ({@link RemoteFds} opens it again by its path).
+     */
+    @Implementation
+    protected static android.os.ParcelFileDescriptor[] createPipe() throws IOException {
+      if (SystemLink.linked()) return org.robolectric.shadows.ShadowParcelFileDescriptor.createPipe();
+      return RemoteFds.pipe();
+    }
+
+    /** The same: the other end is not told of a closeWithError, only that the content ended. */
+    @Implementation
+    protected static android.os.ParcelFileDescriptor[] createReliablePipe() throws IOException {
+      return createPipe();
+    }
+
+    /**
      * [pfd]'s descriptor under a listener, told on [handler]'s thread at the close. The framework's own goes through a
      * socket pair the closer writes to, which there is none of here; Robolectric's open keeps the two the same way.
      */
@@ -933,7 +1093,6 @@ public final class LocalSockets {
       android.os.ParcelFileDescriptor inner = wrapped();
       if (inner != null) return inner.getStatSize();
       FileDescriptor fd = getFileDescriptor();
-      if (RemoteFds.hasFile(this)) return super.getStatSize();
       try {
         java.nio.channels.FileChannel ch = Descriptors.reads(fd);
         ch.position();  // fails for a pipe or a socket, which has no size
@@ -964,21 +1123,43 @@ public final class LocalSockets {
 
     private int inTransit;
 
-    /** Robolectric's writes a number its reader finds the file by, but none for one made from a descriptor or its number. */
+    /**
+     * The Parcel gets a duplicate, as on a device. Robolectric hands over this one's own file, and only once this one is
+     * closed: until then its reader threw. One made from a descriptor or its number had no file to hand over.
+     */
     @Implementation
     @Override
     protected void writeToParcel(android.os.Parcel out, int flags) {
-      if (!RemoteFds.fromDescriptor(this)) {
-        super.writeToParcel(out, flags);
-        return;
-      }
       try {
-        inTransit = RemoteFds.send(getFileDescriptor(), inTransit);
-        out.writeInt(inTransit);
+        int id = RemoteFds.send(this, getFileDescriptor(), inTransit);
+        inTransit = id;
+        out.writeInt(id);
         if ((flags & android.os.Parcelable.PARCELABLE_WRITE_RETURN_VALUE) != 0) close();
       } catch (IOException e) {
         throw new IllegalStateException(e);
       }
+    }
+
+    /** One read from a Parcel and never used closes its duplicate too, which Robolectric leaves in transit. */
+    @Implementation
+    @Override
+    protected void close() throws IOException {
+      RemoteFds.closeUnread(this);
+      super.close();
+    }
+
+    /** The framework's closes its own FileDescriptor, which is empty for one with a file: that stayed open. */
+    @Implementation
+    protected void closeWithError(String message) throws IOException {
+      android.os.ParcelFileDescriptor inner = wrapped();
+      if (inner != null) {
+        inner.closeWithError(message);
+        return;
+      }
+      if (message == null) throw new IllegalArgumentException("msg must not be null");
+      if (RemoteFds.closed(this)) return;
+      RemoteFds.closesWith(this, new IOException("Remote error: " + message));
+      close();
     }
 
     @Implementation
@@ -988,7 +1169,7 @@ public final class LocalSockets {
       if (RemoteFds.closed(this)) throw new IllegalStateException("Already closed");
       FileDescriptor fd = getFileDescriptor();
       try {
-        int number = RemoteFds.inParcel(this) ? Descriptors.takeLeavingCopy(fd) : Descriptors.take(fd);
+        int number = Descriptors.take(fd);
         RemoteFds.closesWith(this, new android.os.ParcelFileDescriptor.FileDescriptorDetachedException());
         close();
         return Descriptors.tell(number);

@@ -124,11 +124,11 @@ first real load or `evaluateJavascript` and ends with the app; an app that only 
 folder, the state folder and other disks but for its own profile. The app keeps the two callbacks that decide things
 (`shouldOverrideUrlLoading`, `shouldInterceptRequest`) and `file:` addresses, which it reads itself (`Fetch`): the engine cannot.
 
-**No engine** (not installed, Linux, `--no-network`, a test run): the view shows a notice with the reason,
+**No engine** (not installed, Linux, `--no-network`): the view shows a notice with the reason,
 `onReceivedError` is called and nothing else (no `onPageFinished` for a page that never was), and stderr has the known-gap
 line. When the page's process ends the app hears `onRenderProcessGone`, as on a device.
 
-What had to be found out, each held by `scripts/webview-check.sh`:
+What had to be found out, each held by `scripts/webview-engine-check.sh`:
 
 - **A load waits for what the page must find** (`WebPage.prepare`, `navigate`). The browser process navigates by itself, so
   a page could run its scripts before the bridge was in, or crash a renderer still starting. `navigate` sends a
@@ -187,7 +187,7 @@ shown when its site is cleared may store more afterwards: its key stays on the l
 `clearCache` goes the same way (`-cache`; `Network.clearBrowserCache`, which drops what is in memory too), because the cache is
 all views' and the view it is called on may have no page. A page that a script closed takes no commands though its view lives on:
 one that is told to clear something then answers `Session with given id not found`, so `WebPage.closed` takes it off the list.
-Session cookies end with the app, as on Android.
+Session cookies outlive a restart, as with Chromium's WebView on a device (webview.md "Cookies"): `removeSessionCookies` ends them.
 
 **What it costs**, with a small local page, the medians of one run (M-series, 30 cores, 96 GB, busy with other work; memory
 is `footprint` per process, added up, 6 s after the page):
@@ -274,7 +274,7 @@ decision and stays that way.
   the engine's program started inside that sandbox with its own off, on a page that tries loopback, the Mac's address, its
   `.local` name and STUN: nothing arrives, though all of it does outside. Its site and provider are local.
 - `scripts/check-no-network.sh` (CI): the helper refuses under `--no-network` and in a beamed instance.
-- `scripts/webview-check.sh` (needs `apksim browser install webview` and the Android SDK; about a minute; not in CI): `testapks/webview-fixture`
+- `scripts/webview-engine-check.sh` (needs `apksim browser install webview` and the Android SDK; about a minute; not in CI): `testapks/webview-fixture`
   against a local site, all of "WebView" above: loads, callbacks and their order, the bridge, dialogs, errors, history, touch, typing,
   deleting around a selection, the cache alone, an app that throws, the picture, two instances' cookies and storage, a restart, cleared data, the proxy alive and dead, a killed page process, no engine.
   `--no-network`, from a cold start and from a standby: no engine process, no request, and an error that names the option, a

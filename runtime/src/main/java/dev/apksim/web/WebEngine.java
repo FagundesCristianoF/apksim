@@ -73,6 +73,8 @@ final class WebEngine {
   final String unavailable = WebViews.unavailableReason();
   private Process process;
   private OutputStream out;
+  /** The writing thread, which has nothing to wait for behind itself. */
+  private volatile Thread starting;
   private volatile boolean ready;
   private volatile String gone;
   private volatile boolean closing;
@@ -112,6 +114,7 @@ final class WebEngine {
   // ---------------------------------------------------------------- starting and ending
 
   private void start() {
+    starting = Thread.currentThread();
     String why = unavailable;
     if (why == null) {
       try {
@@ -206,10 +209,14 @@ final class WebEngine {
     }
   }
 
-  /** For the browser, with nothing sent after it before its answer: what the next page's load must find done. */
-  void sendFirst(String method, JSONObject params) {
+  /** Runs what waits for its answers ({@link #writeAndWait}), with nothing sent after it before: what the next page's load must find done. */
+  void inOrder(Runnable commands) {
+    if (Thread.currentThread() == starting) {
+      commands.run();
+      return;
+    }
     try {
-      writer.execute(() -> writeAndWait(method, params));
+      writer.execute(commands);
     } catch (java.util.concurrent.RejectedExecutionException e) {
       // ended: the next engine is filled anew
     }

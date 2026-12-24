@@ -17,6 +17,7 @@
         <activity android:name=".SurfaceActivity" android:exported="true" />
         <activity android:name=".IdleActivity" android:exported="true" />
         <activity android:name=".VideoActivity" android:exported="true" />
+        <activity android:name=".TurnedVideoActivity" android:exported="true" />
         <activity android:name=".GroupActivity" android:exported="true" />
         <activity android:name=".TabsActivity" android:exported="true" />
         <activity android:name=".Child" android:exported="false" />
