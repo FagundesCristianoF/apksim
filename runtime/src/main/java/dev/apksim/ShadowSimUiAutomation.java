@@ -141,6 +141,10 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
     AccessibilityNodeInfo info = w.view.createAccessibilityNodeInfo();
     if (info == null) return null;
     info.setQueryFromAppProcessEnabled(w.view, true);
+    // Sealed as the system seals every node it returns (AccessibilityInteractionClient.finalizeAndCacheAccessibilityNodeInfo).
+    // Unsealed, enforceSealed() passed only while this window's direct connection existed: a window closing in the middle
+    // of a walk made getChild throw, where a device's node gives null. Nothing mutates the root after this.
+    info.setSealed(true);
     return info;
   }
 
@@ -297,6 +301,18 @@ public class ShadowSimUiAutomation extends ShadowUiAutomation {
   @Implementation
   protected boolean clearCachedSubtree(AccessibilityNodeInfo node) {
     return true;
+  }
+
+  /**
+   * UiAutomation.takeScreenshot(): Robolectric's runs on the caller's thread, which androidx.test's lifecycle monitor
+   * rejects ("Querying activity state off main thread"). In a running instance the screen is the Host's, read on the
+   * main thread; a test run keeps Robolectric's.
+   */
+  @Implementation
+  @Override
+  protected android.graphics.Bitmap takeScreenshot() throws Exception {
+    if (TestActivities.testRun()) return super.takeScreenshot();
+    return onMain(Bundles::screenBitmap);
   }
 
   // --- Idle and events ---------------------------------------------------------------------------------------------

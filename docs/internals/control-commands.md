@@ -114,7 +114,8 @@ Other controls include `debug layout on|off|toggle` (Show layout bounds, Views a
 Compose apps need a `recreate`), `a11y [show]` (unlabeled controls, touch targets under 48 dp), `pick FILE...|cancel`
 (answers a document/photo picker). Activities started for a result now get one (`ActivityResults`): an in-app
 activity's setResult when it finishes (to the one that asked, also when either was recreated meanwhile: a request is kept by `ActivityController`, not by instance); OPEN_DOCUMENT/GET_CONTENT/PICK/PICK_IMAGES open the Mac file panel (sheet;
-headless: `pick`) and return `content://dev.apksim.files/N/NAME` (`PickedFiles`: name, size, stream); ACTION_OPEN_DOCUMENT_TREE (a folder)
+headless: `pick`, or with `-Dapksim.picker=screen` a full-screen picker of the matching photos and files, `PickerScreen`:
+a tap picks, Back cancels) and return `content://dev.apksim.files/N/NAME` (`PickedFiles`: name, size, stream); ACTION_OPEN_DOCUMENT_TREE (a folder)
 and ACTION_CREATE_DOCUMENT (saving a file) are chosen on the device's own storage, below; anything else
 leaving the app answers RESULT_CANCELED. They resolve to a stand-in for the system's documents app (`InstallState.standInPicker`), as
 libraries ask before they open one (Flutter's file_picker: "Can't find a valid activity to handle the request"; `PickerDiscoveryTest`). A pick from the images or videos resolves with a type or by MediaStore's collection alone (Robolectric's PackageManager does not ask the provider for its type). The stand-in is a system package named Files and comes last (priority -1; a
@@ -347,7 +348,7 @@ text field raises a drawn keyboard and the app gets real IME insets (imePadding/
 If a transparent editor opens while the keyboard is up, `SoftKeyboard.tick` removes the IME source from
 the previous window and installs it on the new one. Tick, show and hide use the same focusable window search as
 keys, skipping `FLAG_ALT_FOCUSABLE_IM` too. A plain confirmation alert takes keys but leaves the keyboard
-with the editor below it. A resize updates both the IME frame and the keyboard drawn by the Mac window. On `apksim://dialogs?ime=1`, open the editor and check its visible frame, then press Back
+with the editor below it. When another window takes focus while it has the keyboard, it keeps a flag (`SoftKeyboard.hadKeyboard`, weak keys). A focused window with no editor that did not ask for the keyboard loses it, as a device does; `keyboard show` on such a window still raises it. When the window that had the keyboard has gone (a dialog closed), the window it returns to gets the keyboard back only if it asked for it or had the flag, so a keyboard the user hid before the dialog opened stays down. A rotation that recreates the owner's activity keeps the keyboard as the same window (`SoftKeyboard.recreatedOwner`: the old instance is flagged as changing configurations; `scripts/agent-controls-check.py` proves it). `dismiss` (Back, `keyboard hide`) clears the flag for its window. A resize updates both the IME frame and the keyboard drawn by the Mac window. On `apksim://dialogs?ime=1`, open the editor and check its visible frame, then press Back
 to hide the keyboard and again to close the editor. The visible frame underneath should return to its previous height.
 `rotary N [COUNT [INTERVAL_MS]]` (the crown, `SOURCE_ROTARY_ENCODER`/`AXIS_SCROLL`; the wheel sends it on a watch device).
 Each repeat is a separate event at display centre, at least 20 ms apart by default. The window's own input waits behind the
@@ -512,6 +513,18 @@ there is no limit on wrong tokens: use a long random one. Any first line shaped 
 is answered `ok`, so a client may always send it. `scripts/drive.py` reads `APKSIM_CONTROL_TOKEN_FILE`; `ctl.py`,
 `mcp.py` and serve do not send a token yet (they start instances without one). The JVM client (`client/`, docs/jvm-client.md) always makes one, and reads two launcher lines, `[apksim] control port N` (`--control auto`) and `[apksim] exit N: REASON`: keep their form, and that of `stream`'s JPEG frames, which `ApksimFrames` reads (`client-check.sh` fails otherwise). `scripts/check-control-auth.sh` (CI,
 `ControlCheck`). The adb port has no such option.
+
+The app's own locale (`LocaleManager.setApplicationLocales`, which AppCompat calls on API 33+) is the `locale` change for
+the app's package only (`ShadowSimLocaleManager`, `fork/changes/maestro-device-behaviour.md`): its configuration and activities change, posted on the main
+looper, and an empty list returns to the device's locale (`--locale` at launch, else the last `locale` command). Setting
+the locale already in effect does nothing. A request made in the app's Application.onCreate, before the controls exist,
+is kept (the latest one; an empty list replaces it) and applied once they do, when the constructor posts it; an in-process
+`restart` keeps the same controls. Test runs keep Robolectric's store-only behaviour.
+The list is also kept in the slot, in `<slot>.device/app-locales.properties` (by package; the last writer wins; written
+atomically). A launch of that slot starts with it: `LocaleManager.getApplicationLocales` returns it from the start
+(`SlotDevice.take`), and the configuration takes its first locale after the device's (`applyLaunchOptions`; the device's
+locale stays what an empty list returns to). `--fresh`, `--avd-wipe`, `ctl.py erase` and `scripts/maestro.py`'s clear
+forget it; a damaged file counts as none.
 
 ## Shared control and agent feedback
 

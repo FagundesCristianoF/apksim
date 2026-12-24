@@ -6,12 +6,22 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.URLConnection;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.shadows.ShadowActivity;
 
@@ -63,6 +73,8 @@ final class ActivityResults {
   private int pickTicket = -1;
   private boolean pickingMultiple;
   private DocumentChooser chooser;
+  /** The on-screen picker of a headless run (-Dapksim.picker=screen), open while {@link #picking} waits on it. */
+  private PickerScreen screen;
   /** Opens a web link in the instance's browser and runs the second argument when its page ends; false if it does not. */
   private final java.util.function.BiPredicate<Intent, Runnable> browser;
   /** Hands anything else to the Mac, by the instance's rules (DeviceControls.openOnHost); false if it does not take it. */
@@ -131,6 +143,55 @@ final class ActivityResults {
     };
   }
 
+  /** The picker screen lists at most this many files, newest first. */
+  private static final int PICKER_MAX = 30;
+
+  /** A file the picker lists, with its time for the order. */
+  private record Found(Path path, FileTime time) {}
+
+  /**
+   * The regular files under the device's Pictures, DCIM and Download folders (recursively, hidden names skipped) whose
+   * type matches {@code types}, comma-separated MIME types with wildcards: newest first, at most PICKER_MAX. Each folder
+   * is walked once and closed; only a matching file is read for its time.
+   */
+  private static List<Path> matchingFiles(String types) {
+    List<String> wanted = java.util.Arrays.stream(types.split(",")).map(String::trim).toList();
+    Path root = Environment.getExternalStorageDirectory().toPath();
+    List<Found> found = new ArrayList<>();
+    for (String folder : List.of(Environment.DIRECTORY_PICTURES, Environment.DIRECTORY_DCIM, Environment.DIRECTORY_DOWNLOADS)) {
+      Path dir = root.resolve(folder);
+      if (!Files.isDirectory(dir)) continue;
+      try (Stream<Path> walk = Files.walk(dir)) {
+        for (Iterator<Path> it = walk.iterator(); it.hasNext(); ) {
+          Path p = it.next();
+          if (hidden(dir, p) || !typeMatches(p.getFileName().toString(), wanted) || !Files.isRegularFile(p)) continue;
+          found.add(new Found(p, Files.getLastModifiedTime(p)));
+        }
+      } catch (IOException | UncheckedIOException e) {
+        // an unreadable folder: the others still count
+      }
+    }
+    found.sort(Comparator.comparing(Found::time).reversed());
+    return found.stream().limit(PICKER_MAX).map(Found::path).toList();
+  }
+
+  private static boolean hidden(Path dir, Path p) {
+    for (Path part : dir.relativize(p)) {
+      if (part.toString().startsWith(".")) return true;
+    }
+    return false;
+  }
+
+  private static boolean typeMatches(String name, List<String> wanted) {
+    if (wanted.contains("*/*")) return true;
+    String type = URLConnection.guessContentTypeFromName(name);
+    if (type == null) return false;
+    for (String w : wanted) {
+      if (w.equals(type) || (w.endsWith("/*") && type.startsWith(w.substring(0, w.length() - 1)))) return true;
+    }
+    return false;
+  }
+
   /** A for-result intent no activity here handles: a picker, something the Mac opens, or cancelled. */
   void outside(ActivityController<? extends Activity> requester, Intent intent) {
     Request r = new Request(requester, intent);
@@ -168,6 +229,16 @@ final class ActivityResults {
     if (picker && SimWindow.isHeadless() && picking == null) {
       picking = r;
       pickingMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
+      String[] extra = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
+      String types = mime + (extra == null ? "" : "," + String.join(",", extra));
+      if ("screen".equals(System.getProperty("apksim.picker"))) {
+        // Posted: the requester's startActivityForResult returns before the picker shows, as on a device.
+        new Handler(Looper.getMainLooper()).post(() -> {
+          if (picking == r) showScreen(r, matchingFiles(types));
+        });
+        System.err.println("[apksim] file picker on screen (" + mime + "): tap a file, or Back to cancel");
+        return;
+      }
       System.err.println("[apksim] file picker waiting (" + mime + "): answer with `pick FILE...` or `pick cancel`");
       return;
     }
@@ -225,6 +296,11 @@ final class ActivityResults {
     pickTicket = -1;
     if (chooser != null) chooser.dismiss();
     chooser = null;
+    if (screen != null) {
+      PickerScreen s = screen;
+      screen = null;
+      s.close();
+    }
   }
 
   /** Polled each loop turn: the Mac panel's answer. */
@@ -325,6 +401,22 @@ final class ActivityResults {
     picking = null;
     deliver(r, Activity.RESULT_OK, new Intent().setData(uri).addFlags(flags));
     return null;
+  }
+
+  /** Opens the on-screen picker over the requester; the requester is gone, it is cancelled. */
+  private void showScreen(Request r, List<Path> files) {
+    if (r.requester().isFinishing() || r.requester().isDestroyed()) {
+      answerPick(List.of());
+      return;
+    }
+    screen = new PickerScreen(r.requester(), files,
+        file -> {
+          if (picking == r) answerPick(List.of(file.toString()));
+        },
+        () -> {
+          if (picking == r) answerPick(List.of());
+        });
+    screen.show();
   }
 
   private String answerPick(List<String> paths) {

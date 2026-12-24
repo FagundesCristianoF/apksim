@@ -24,6 +24,8 @@ import android.widget.TextView
  * Digits takes digits only, and Pin is a view that is no editor of its own: its InputConnection turns text into keys
  * (BaseInputConnection's fallback mode).
  * `?dialog=1` has them in a dialog.
+ * The activity opts out of the Back callback (`android:enableOnBackInvokedCallback="false"` in the manifest), so Back
+ * stays a KEYCODE_BACK key here and reaches dispatchKeyEvent.
  */
 class KeysActivity : Activity() {
   private lateinit var lastKey: TextView

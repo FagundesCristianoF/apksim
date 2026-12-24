@@ -673,6 +673,7 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.view.KeyEvent", "dev.apksim.ShadowSimKeyEvent", "0"},
       {"android.hardware.biometrics.BiometricManager", "dev.apksim.ShadowNoBiometrics", "0"},
       {"android.security.advancedprotection.AdvancedProtectionManager", "dev.apksim.ShadowSimAdvancedProtection", "0"},
+      {"android.app.LocaleManager", "dev.apksim.ShadowSimLocaleManager", "0"},
       {"android.hardware.biometrics.BiometricPrompt", "dev.apksim.ShadowSimBiometricPrompt", "0"},
       {"android.app.UiAutomation", "dev.apksim.ShadowSimUiAutomation", "0"},
       {"android.app.ActivityClient", "dev.apksim.TestActivities$ShadowSimActivityClient", "0"},

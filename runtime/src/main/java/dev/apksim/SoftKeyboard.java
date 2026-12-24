@@ -2,6 +2,7 @@ package dev.apksim;
 
 import static org.robolectric.Shadows.shadowOf;
 
+import android.app.Activity;
 import android.app.Application;
 import android.view.InsetsController;
 import android.view.InsetsSource;
@@ -12,6 +13,8 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * The on-screen keyboard. As in the iOS Simulator, a hardware keyboard counts as connected by default, so focusing a
@@ -24,6 +27,9 @@ final class SoftKeyboard {
   private final Application app;
   private boolean shown;
   private InsetsController imeWindow;
+  private View imeRoot;  // imeWindow's root view: gone from the roots when its window closed
+  /** Windows that still had the keyboard when another window took it over (weak: a closed dialog's entry goes). */
+  private final Map<InsetsController, Boolean> hadKeyboard = new WeakHashMap<>();
   private int screenWidth, screenHeight, height;
 
   SoftKeyboard(Application app) {
@@ -39,17 +45,50 @@ final class SoftKeyboard {
     return Host.focusableWindow(roots, WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
   }
 
+  /**
+   * The owner's activity was recreated by a configuration change: its old instance is gone, flagged as changing
+   * configurations (set by Robolectric's configurationChange before the relaunch), and the window now in front is
+   * another instance of its class. imeRoot still holds the old instance through its context, so nothing else is kept.
+   */
+  private boolean recreatedOwner(View target, boolean ownerGone) {
+    if (!ownerGone || imeRoot == null || target == null) return false;
+    Activity owner = TestActivities.activityOf(imeRoot);
+    Activity now = TestActivities.activityOf(target);
+    return owner != null && now != null && now != owner && now.getClass() == owner.getClass()
+        && owner.isChangingConfigurations();
+  }
+
+  private static boolean editorFocused(View root) {
+    View focus = root == null ? null : root.findFocus();
+    return focus != null && focus.onCheckIsTextEditor();
+  }
+
   /** Follows what the app asked for: InputMethodManager.showSoftInput, or WindowInsetsController.show(ime()). */
   void tick(List<View> roots, int w, int h) {
-    InsetsController c = controller(imeTarget(roots));
-    boolean requested = shadowOf(app.getSystemService(InputMethodManager.class)).isSoftInputVisible()
-        || (c != null && (c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0);
+    View target = imeTarget(roots);
+    InsetsController c = controller(target);
+    boolean asks = c != null && (c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0;
+    // A device shows the keyboard for the focused window only while that window asks for it. When another window took
+    // the keyboard, one that still had it then (hadKeyboard) gets it back on return, whatever its editors; one that did
+    // not (its user hid it) gets it back only if it asks. A new window over the owner keeps the keyboard when it has an
+    // editor, and gives it up otherwise. InputMethodManager still reports it visible: dismiss() clears that too.
+    boolean ownerGone = imeWindow != null
+        && (imeRoot == null || !imeRoot.isAttachedToWindow() || !roots.contains(imeRoot));
+    boolean had = (c != null && hadKeyboard.containsKey(c)) || recreatedOwner(target, ownerGone);
+    boolean takenOver = imeWindow != null && c != null && c != imeWindow;
+    boolean handedOff = !had && takenOver && !asks && (ownerGone || !editorFocused(target));
+    if (takenOver && !ownerGone) hadKeyboard.put(imeWindow, true);
+    if (handedOff) dismiss(roots);
+    boolean requested = had
+        || (!handedOff && (shadowOf(app.getSystemService(InputMethodManager.class)).isSoftInputVisible() || asks));
+    if (had) hadKeyboard.remove(c);  // the return is decided
     boolean wanted = enabled && c != null && requested;
     // A new editor can open over a window while the keyboard stays up. Move its insets
     // with it, and clear the original window even when Back hides it in the new one.
     if (imeWindow != null && (!wanted || imeWindow != c)) {
       apply(imeWindow, false, w, h);
       imeWindow = null;
+      imeRoot = null;
     }
     if (wanted && (imeWindow != c || screenWidth != w || screenHeight != h)) {
       screenWidth = w;
@@ -57,6 +96,7 @@ final class SoftKeyboard {
       height = Math.round(h * (w > h ? 0.5f : 0.36f));
       apply(c, true, w, h);
       imeWindow = c;
+      imeRoot = target;
       SimWindow.showKeyboard(height);
     }
     if (wanted && !shown) {
@@ -74,7 +114,10 @@ final class SoftKeyboard {
     View top = imeTarget(roots);
     if (top == null) return;
     InsetsController c = controller(top);
-    if (c != null) c.hide(WindowInsets.Type.ime());
+    if (c != null) {
+      hadKeyboard.remove(c);
+      c.hide(WindowInsets.Type.ime());
+    }
     app.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(top.getWindowToken(), 0);
   }
 

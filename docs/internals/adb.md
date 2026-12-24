@@ -413,6 +413,32 @@ and unauthenticated, like the worker's adb port. This local check needs Maestro 
 The temporary APKSIM_HOME has no startup cache, so the launcher passes its own state folder (`--startup-cache`, only
 when the cache there fits this install) and the script links `app.aot` and its two stamps. With no cache that fits, the
 starts go without: `APKSIM_NO_TRAIN=1` keeps an installed Mac release from training one in the folder that the end of the
-run deletes. (Not `APKSIM_NOCACHE`, which also leaves the sandbox off.) Translated classes are not shared: each run
-translates the app again.
+run deletes. (Not `APKSIM_NOCACHE`, which also leaves the sandbox off.)
+
+Translated classes are shared with the launcher's folder: the script links `cache/classes` of the temporary home to
+`cache/classes` of the startup-cache folder (`work/` in a checkout), so 12 flows of one APK translate its ~15,500 classes
+once, not 12 times (cold: 15,540 saved and 45.6 CPU-s of one flow alone; warm: 435 saved and 39.1 CPU-s; the wall time
+of that flow barely moved, 55 s and 53 s, as Maestro's own steps dominate it). The packs are named by each DEX file's CRC
+and size and the folder by the translator's build (`ClassCache`), so a new APK gets new packs, and concurrent writers
+use atomic moves under `fillLock`, as instances of one APK already do. The sandbox refuses writes outside the app's
+own home, so the launcher allows the one folder it is told about (`APKSIM_SHARED_CLASSES`, `SHARED_RULE` in the
+sandbox profile). The app's data, sdcard, logs and browser stay in the temporary home and are removed with it; the
+removal does not follow the link (`shutil.rmtree` unlinks it). The per-APK AOT cache is not built for maestro runs
+(`APKSIM_APK_AOT=0`): a build records and creates a cache with the app's startup classes, which costs CPU that 12 parallel
+flows would each wait for, and nothing here measured it as a gain worth that.
+
+Maestro's own device connection ignores `ANDROID_ADB_SERVER_PORT`: `maestro --device localhost:N` lists devices through
+the server on 5037, hard-coded in the CLI's dadb (`AndroidDeviceConnection`, `DEFAULT_ADB_SERVER_PORT`). A probe with a
+fake server on the variable's port got no connection from it. So `scripts/maestro.py` still refuses any other port, and
+the flows keep one adb server; a private server per worker would not hide the other devices from Maestro.
+
+The runner's device behaves as a phone for four Maestro steps (`fork/changes/maestro-device-behaviour.md`).
+`takeScreenshot` reads the screen on the main thread: Robolectric's shadow ran on the caller's thread, which androidx.test
+rejects. The window roots are sealed as the system seals its nodes, so a window closing mid-walk gives getChild null, not
+an IllegalStateException (`ShadowSimUiAutomation.rootNode`; bytecode of `AccessibilityNodeInfo.enforceSealed`). `cmd
+connectivity airplane-mode enable|disable` is `network offline|online` (`setAirplaneMode`). The runner starts with
+`--soft-keyboard`, so `hideKeyboard`'s Back closes the keyboard, and `-Dapksim.picker=screen`: a headless file picker
+opens an on-screen picker over the requester with the newest matching files under Pictures, DCIM or Download (30 at most,
+`ActivityResults.matchingFiles`, `PickerScreen`); a tap picks, Back cancels. Not done:
+other `cmd` services Maestro may call.
 In the Linux image, `docs/linux-docker.md` "Maestro in Docker" has what to add; the script names every missing thing at once.

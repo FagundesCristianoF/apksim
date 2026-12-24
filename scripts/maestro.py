@@ -62,8 +62,8 @@ class Device(grpc.GenericRpcHandler if grpc else object):
     """The CLI keeps one gRPC channel and one adb transport for the entire flow.
     Only their upstreams change when Android would replace the app process."""
 
-    def __init__(self, apk, home):
-        self.apk, self.home = apk, home
+    def __init__(self, apk, home, shared_classes=None):
+        self.apk, self.home, self.shared_classes = apk, home, shared_classes
         self.lock = asyncio.Lock()
         self.proc = self.serial = self.channel = self.driver = None
         self.package = None
@@ -129,6 +129,8 @@ class Device(grpc.GenericRpcHandler if grpc else object):
 
     async def _start(self, line, activity):
         env = dict(os.environ, APKSIM_HOME=str(self.home), APKSIM_STANDBY="0", APKSIM_APK_AOT="0", APKSIM_NO_TRAIN="1")
+        if self.shared_classes:  # the sandbox lets the app write this one folder beside its home (apksim's sandbox rules)
+            env["APKSIM_SHARED_CLASSES"] = str(self.shared_classes)
         permissions = ",".join(op + name for name, op in self.permissions.items())
         # A pipe of our own, not asyncio's: Process.wait() can wait for that one's end, which a child of the app may hold.
         self.log, stderr = os.pipe()
@@ -139,7 +141,10 @@ class Device(grpc.GenericRpcHandler if grpc else object):
             self.proc = await asyncio.create_subprocess_exec(
                 ROOT / "apksim", "--headless", "--adb", "auto", "--no-relaunch-on-exit",
                 *([] if activity else ["--no-activity"]),
-                "--jvm", "-Dapksim.maestroPermissions=" + permissions, self.apk, env=env, stderr=stderr)
+                "--jvm", "-Dapksim.maestroPermissions=" + permissions,
+                "--jvm", "-Dapksim.picker=screen",
+                # hideKeyboard presses Back: with a soft keyboard that closes it, without one Back reaches the app.
+                "--soft-keyboard", self.apk, env=env, stderr=stderr)
         finally:
             os.close(stderr)
         port = self.home / "tmp" / str(self.proc.pid) / "adb.port"
@@ -281,6 +286,11 @@ class Device(grpc.GenericRpcHandler if grpc else object):
                 raise RuntimeError("Refusing to clear linked app data")
             if path.exists():
                 ctl.remove_tree(path)
+        # The app-level locales the slot kept for the app (SlotDevice.setAppLocales): one file, the rest of the device stays.
+        locales = root / "default.device" / "app-locales.properties"
+        if locales.resolve() != locales:
+            raise RuntimeError("Refusing to clear linked app data")
+        locales.unlink(missing_ok=True)
 
     async def open(self, service):
         # Keep lifecycle commands outside the app. Never delete files underneath a live SQLite connection.
@@ -447,11 +457,19 @@ async def run(args):
         with zipfile.ZipFile(args.client) as jar:
             for name in ("maestro-app.apk", "maestro-server.apk"):
                 jar.extract(name, home)
+        shared = None
         if args.startup_cache:  # the launcher's, which found that it fits; links, which the launcher reads through
             for name in ("app.aot", "app.aot.root", "app.aot.release"):
                 if (args.startup_cache / name).exists():
                     (home / name).symlink_to((args.startup_cache / name).resolve())
-        device = Device(args.apk.resolve(), home)
+            # The translated classes are the launcher's too: one pack per DEX file, named by its CRC, under a folder
+            # named by the translator's build (ClassCache), written by atomic moves, as concurrent instances of one APK
+            # already share them. Every flow translated the same ~13,000 classes otherwise. The app's data stays here.
+            shared = (args.startup_cache / "cache" / "classes").resolve()
+            shared.mkdir(parents=True, exist_ok=True)
+            (home / "cache").mkdir()
+            (home / "cache" / "classes").symlink_to(shared, target_is_directory=True)
+        device = Device(args.apk.resolve(), home, shared)
         rpc = grpc.aio.server(options=[("grpc.max_receive_message_length", 64 << 20)])
         rpc.add_generic_rpc_handlers((device,))
         device.grpc_port = rpc.add_insecure_port(LOCAL + ":0")
