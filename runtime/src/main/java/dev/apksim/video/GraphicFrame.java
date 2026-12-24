@@ -194,22 +194,7 @@ public final class GraphicFrame {
     }
   }
 
-  /**
-   * The pixels in the order Bitmap.copyPixelsFromBuffer takes here (blue first on a Mac), for the plane of an Image that
-   * was drawn: that call is what apps read one with. On a device both have red first.
-   */
-  public synchronized ByteBuffer bitmapOrder() {
-    if (pixels == null) throw new IllegalStateException("a graphics buffer that was let go");
-    if (bgra == VideoToolbox.BITMAP_BGRA || bytesPerPixel(format) != 4) {
-      memory.seen = true;
-      return pixels.duplicate().order(ByteOrder.nativeOrder());
-    }
-    ByteBuffer turned = ByteBuffer.allocateDirect(pixels.capacity());
-    swap(pixels, turned);
-    return turned.order(ByteOrder.nativeOrder());
-  }
-
-  /** The memory itself, red first and in rows without padding, as a device's buffer: for a camera's Image and AHardwareBuffer_lock. */
+  /** The memory itself, red first and in rows without padding, as a device's buffer: for an Image's plane and AHardwareBuffer_lock. */
   public synchronized ByteBuffer rgba() {
     if (pixels == null) throw new IllegalStateException("a graphics buffer that was let go");
     memory.seen = true;

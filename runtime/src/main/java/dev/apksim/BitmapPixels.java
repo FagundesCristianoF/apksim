@@ -1,29 +1,20 @@
 package dev.apksim;
 
 import android.graphics.Bitmap;
-import android.graphics.PixelFormat;
-import android.media.Image;
-import android.media.ImageReader;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
-import java.util.Collections;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
- * An app's own calls that see an ARGB_8888 bitmap's pixels as memory: {@code Bitmap.copyPixelsFromBuffer},
- * {@code copyPixelsToBuffer}, and {@code Image.Plane.getBuffer} of a frame a renderer drew into an ImageReader. Android
- * documents that memory as R, G, B, A; Skia on macOS keeps B, G, R, A ({@link NativeBitmaps#bgra}). MethodTranslator sends
- * the app's calls here. apksim and Robolectric call the platform's methods, whose order the bitmap and the frame share.
+ * An app's own calls that see an ARGB_8888 bitmap's pixels as memory: {@code Bitmap.copyPixelsFromBuffer} and
+ * {@code copyPixelsToBuffer}. Android documents that memory as R, G, B, A; Skia on macOS keeps B, G, R, A
+ * ({@link NativeBitmaps#bgra}). MethodTranslator sends the app's calls here. apksim and Robolectric call the platform's
+ * methods, in the Mac's order. The planes of an app's ImageReader are R, G, B, A of themselves (GraphicFrame.rgba).
  */
 public final class BitmapPixels {
   private static final int CHUNK = 4096;
-
-  /** Planes already asked for: getBuffer answers one buffer for as long as the image is open, and so its position stays. */
-  private static final Map<Image.Plane, ByteBuffer> PLANES = Collections.synchronizedMap(new WeakHashMap<>());
 
   private BitmapPixels() {}
 
@@ -67,27 +58,6 @@ public final class BitmapPixels {
     dst.position(at + elements);
   }
 
-  /**
-   * A frame HWUI drew into an ImageReader is in Skia's order; apksim's own images (the camera's, lockCanvas's) are R, G, B, A
-   * already. A copy, because the reader's memory is drawn into again.
-   */
-  public static ByteBuffer getBuffer(Image.Plane plane) {
-    ByteBuffer pixels = plane.getBuffer();
-    if (pixels == null || !Frames.isRgba(plane) || !NativeBitmaps.bgra()) return pixels;
-    synchronized (PLANES) {
-      ByteBuffer own = PLANES.get(plane);
-      if (own == null) {
-        int size = pixels.capacity();
-        own = ByteBuffer.allocateDirect(size).order(pixels.order());
-        own.put(0, pixels, 0, size);
-        swap(own, 0, size);
-        own.limit(pixels.limit()).position(pixels.position());
-        PLANES.put(plane, own);
-      }
-      return own;
-    }
-  }
-
   /** The bytes a call moves when red and blue must change places; 0 for the platform's own call, with its errors. */
   private static int swapped(Bitmap bitmap, Buffer buffer) {
     int shift = shift(buffer);
@@ -114,37 +84,6 @@ public final class BitmapPixels {
         chunk[i] = v & 0xff00ff00 | (v & 0xff) << 16 | v >>> 16 & 0xff;
       }
       words.put(from, chunk, 0, n);
-    }
-  }
-
-  /** The platform's private plane class, whose outer objects say what the plane holds. */
-  private static final class Frames {
-    private static final java.lang.reflect.Field IMAGE, READER;
-
-    static {
-      java.lang.reflect.Field image = null, reader = null;
-      try {
-        Class<?> plane = Class.forName("android.media.ImageReader$SurfaceImage$SurfacePlane", false,
-            ImageReader.class.getClassLoader());
-        image = plane.getDeclaredField("this$1");
-        reader = image.getType().getDeclaredField("this$0");
-        image.setAccessible(true);
-        reader.setAccessible(true);
-      } catch (ReflectiveOperationException e) {
-        System.err.println("[apksim] ImageReader planes keep the Mac's pixel order: " + e);
-      }
-      IMAGE = image;
-      READER = reader;
-    }
-
-    static boolean isRgba(Image.Plane plane) {
-      if (READER == null || !IMAGE.getDeclaringClass().isInstance(plane)) return false;
-      try {
-        int format = ((ImageReader) READER.get(IMAGE.get(plane))).getImageFormat();
-        return format == PixelFormat.RGBA_8888 || format == PixelFormat.RGBX_8888;
-      } catch (IllegalAccessException e) {
-        return false;
-      }
     }
   }
 }

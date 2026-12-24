@@ -99,7 +99,7 @@ class SurfaceProducerTest {
     surface.unlockCanvasAndPost(c)
   }
 
-  /** Through a Bitmap, as apps read a drawn image: apksim has the bytes of both blue first on a Mac, a device red first. */
+  /** Through a Bitmap, as apps read a drawn image. */
   private fun assertHalves(image: Image, left: Int) {
     assertEquals("${W}x$H", "${image.width}x${image.height}")
     assertEquals(PixelFormat.RGBA_8888, image.format)
@@ -110,7 +110,7 @@ class SurfaceProducerTest {
     assertHalves(Bitmap.createBitmap(padded, 0, 0, W, H), left)
   }
 
-  /** From the bytes, red first: what a Canvas drew (software lockCanvas) has them so here too. */
+  /** From the bytes, red first. */
   private fun assertCanvasHalves(image: Image, left: Int) {
     assertEquals("${W}x$H", "${image.width}x${image.height}")
     val plane = image.planes.single()

@@ -3261,11 +3261,10 @@ final class MethodTranslator implements Opcodes {
       "drawArc(FFFFFFZ" + P, "drawArc(Landroid/graphics/RectF;FFZ" + P,
       "drawPath(Landroid/graphics/Path;" + P, "drawPaint(" + P);
 
-  /** An app's calls that see a bitmap's pixels as memory, which Android has as R, G, B, A and the Mac not: dev.apksim.BitmapPixels. */
+  /** An app's calls that copy a bitmap's pixels as memory, which Android has as R, G, B, A and the Mac not: dev.apksim.BitmapPixels. */
   private static final Set<String> PIXEL_CALLS = Set.of(
       "android/graphics/Bitmap.copyPixelsFromBuffer(Ljava/nio/Buffer;)V",
-      "android/graphics/Bitmap.copyPixelsToBuffer(Ljava/nio/Buffer;)V",
-      "android/media/Image$Plane.getBuffer()Ljava/nio/ByteBuffer;");
+      "android/graphics/Bitmap.copyPixelsToBuffer(Ljava/nio/Buffer;)V");
 
   /**
    * Framework and library classes that app code gets an apksim subclass of, wherever it creates one or extends

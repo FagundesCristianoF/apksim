@@ -176,7 +176,7 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
   }
 
   /**
-   * Queues what a Canvas drew (Surface.lockCanvas), its planes R, G, B, A. While every buffer is queued or acquired
+   * Queues what a Canvas drew (Surface.lockCanvas). While every buffer is queued or acquired
    * the frame is dropped, as the camera's is: a device's lockCanvas waits there.
    */
   public static void offerCanvas(ImageReader r, Bitmap picture, long timestamp) {
@@ -209,7 +209,6 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
   private void add(GraphicFrame frame, long timestamp, boolean canvas) {
     FakeImage image = new FakeImage(this, reader.getImageFormat(), frame.width, frame.height, timestamp);
     image.frame = frame;
-    image.drawn = !canvas;
     if (image.format == RGB_565) {
       image.frame = frame.to565();
       frame.release();
@@ -515,7 +514,6 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
     Image.Plane[] planes;
     ByteBuffer buffer;  // returned to the reader's pool on close
     GraphicFrame frame;  // the picture of an RGB or PRIVATE image, instead of buffer and planes
-    boolean drawn;  // by HWUI, EGL or a codec: the planes are in a Bitmap's byte order
     boolean acquired;
     private boolean done;
 
@@ -604,7 +602,7 @@ public class ShadowSimImageReader extends ShadowNativeImageReader {
         int pixel = format == RGB_565 ? 2 : 4;
         // PRIVATE: opaque buffers, no planes, as on a device
         planes = format == PRIVATE ? new Image.Plane[0]
-            : new Image.Plane[] {new FakePlane(drawn ? frame.bitmapOrder() : frame.rgba(), width * pixel, pixel)};
+            : new Image.Plane[] {new FakePlane(frame.rgba(), width * pixel, pixel)};
       }
       return planes.clone();
     }
