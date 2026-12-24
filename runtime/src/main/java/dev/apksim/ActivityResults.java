@@ -217,6 +217,7 @@ final class ActivityResults {
     cancelForOthers();
     closePicker();
     picking = null;
+    if (SignInProvider.current != null) SignInProvider.current.forgetPending();
   }
 
   private void closePicker() {
@@ -224,7 +225,6 @@ final class ActivityResults {
     pickTicket = -1;
     if (chooser != null) chooser.dismiss();
     chooser = null;
-    if (SignInProvider.current != null) SignInProvider.current.forgetPending();
   }
 
   /** Polled each loop turn: the Mac panel's answer. */

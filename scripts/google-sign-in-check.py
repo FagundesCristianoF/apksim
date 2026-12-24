@@ -403,6 +403,29 @@ def named(tmp, idp):
             i.quit()
     assert i.slot().name == "work" and "dave@" in i.accounts_file().read_text(), i.slot()
     i.expect("SILENT", r"^OK email=dave@example\.com .*idToken=true")
+    # A file picker opened and closed while a sign-in waits for the browser has nothing to do with it.
+    picked = tmp / "state/picked.txt"
+    picked.write_text("a file\n")
+    for label, answer, want in (("CREDMAN", "cancel", r"^OK pick result=0 file=false"), ("GSIINTENT", str(picked), r"^OK pick result=-1 file=true")):
+        n = i.press(label)
+        i.until("choosing")
+        i.another()
+        i.until("waiting for the browser")
+        i.send("open gsifixture://pick")
+        p = i.wait(r"PICK#(\d+) START")[1]
+        i.wait("file picker waiting")
+        i.send("pick " + answer)
+        i.result("PICK", p, want)
+        assert i.send("google-account status").startswith("waiting for the browser"), f"{label}, pick {answer}: {i.send('google-account status')}"
+        i.browse("erin")
+        i.result(label, n, token("erin"))
+    # A restart ends what asked, and the sign-in with it.
+    i.press("CREDMAN")
+    i.until("choosing")
+    i.another()
+    i.until("waiting for the browser")
+    i.send("restart")
+    i.until("idle")
     return i
 
 
