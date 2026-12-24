@@ -73,6 +73,14 @@ check "an install: training's log is not linked elsewhere" "$out" "trainlog: ref
 check "an install: training's pid file is not" "$out" "trainpid: refused"
 check "an install: the library of apksim gles is not" "$out" "gles: refused"
 check "an install: the home folder is not" "$out" "home: refused"
+# APKSIM_SHARED_CLASSES (scripts/maestro.py) opens one folder under the home folder, and only one named cache/classes.
+mkdir -p "$HOME/share/notcache" "$HOME/share/cache/classes"
+out="$(APKSIM_SHARED_CLASSES="$HOME/share/notcache" inside "$INST" \
+  notcache ": > \"$HOME/share/notcache/probe\"")"
+check "a shared folder not named cache/classes gets no write rule" "$out" "notcache: refused"
+out="$(APKSIM_SHARED_CLASSES="$HOME/share/cache/classes" inside "$INST" \
+  classes ": > \"$HOME/share/cache/classes/probe\"")"
+check "a shared folder named cache/classes is written" "$out" "classes: wrote"
 # A beamed app may read no more of the home folder than the two files it draws with, and write neither.
 echo x > "$HOME/.apksim-versions/gles/other"
 out="$(APKSIM_BEAM_SANDBOX=1 inside "$INST" \

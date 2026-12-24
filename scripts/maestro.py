@@ -128,6 +128,7 @@ class Device(grpc.GenericRpcHandler if grpc else object):
 
     async def _start(self, line, activity):
         env = dict(os.environ, APKSIM_HOME=str(self.home), APKSIM_STANDBY="0", APKSIM_APK_AOT="0", APKSIM_NO_TRAIN="1")
+        env.pop("APKSIM_SHARED_CLASSES", None)  # inherited from the caller, it would open a folder this run shares nothing in
         if self.shared_classes:  # the sandbox lets the app write this one folder beside its home (apksim's sandbox rules)
             env["APKSIM_SHARED_CLASSES"] = str(self.shared_classes)
         permissions = ",".join(op + name for name, op in self.permissions.items())

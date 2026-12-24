@@ -108,7 +108,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the entry of one counts for another.
   A start that a running activity takes itself is delivered to its onNewIntent, not stacked (`Host.deliverToRunning`,
   issue 336: singleTask/singleInstance, singleTop on top, CLEAR_TOP with SINGLE_TOP or a non-standard mode; those
-  above it finish; not a start for a result, which stacks as before. A start of the root activity again, from an intent equal to the one it was started with (NEW_TASK, no CLEAR_TASK, CLEAR_TOP or SINGLE_TOP, standard mode), only brings the task up and starts nothing, as a device's task match does (`Host.startsRootAgain`, `sameIntentFilter`: the package does not count when the intent names a component). The driver of `apksim maestro` sends such a start after apksim's own start, and a second copy stacked; the activities above the root stay as they are. Test runs (`TestActivities.deliverToRunning`) still stack it. Starts that finish activities, which stayed
+  above it finish; not a start for a result, which stacks as before. Starts that finish activities, which stayed
   stopped with their windows up (`adb-check.py` checks each): NEW_TASK | CLEAR_TASK starts a new instance and
   finishes every activity that was in the stack (issue 892: one more per app restart); CLEAR_TOP alone on a standard
   activity finishes it and those above it, then makes it again; a no-history activity (FLAG_ACTIVITY_NO_HISTORY or

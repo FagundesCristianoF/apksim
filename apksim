@@ -1427,11 +1427,17 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     [[ -d "$P" && "$P" != "$RR" && "$P" != *[\"\\]* ]] && KEEP_OUT="$KEEP_OUT (subpath \"$(cd "$P" && pwd -P)\")"
   done
   # The translated classes a maestro run shares with the launcher's own folder (scripts/maestro.py): a link out of this
-  # state folder, which the rules below would refuse, so that one folder is writable as well. Only an absolute folder.
-  SHARED_RULE=""
-  if [[ "${APKSIM_SHARED_CLASSES:-}" == /* && -d "$APKSIM_SHARED_CLASSES" && "$APKSIM_SHARED_CLASSES" != *[\"\\]* ]]; then
-    SHARED_RULE="
-(allow file-write* (subpath \"$(cd "$APKSIM_SHARED_CLASSES" && pwd -P)\"))"
+  # state folder, which the rules below would refuse, so that one folder is writable as well. Only an absolute folder
+  # whose resolved path ends in /cache/classes (what scripts/maestro.py passes), and no quote or backslash in it.
+  SHARED_RULE="" SHARED_REAL=""
+  if [[ "${APKSIM_SHARED_CLASSES:-}" == /* && -d "$APKSIM_SHARED_CLASSES" ]]; then
+    SHARED_REAL="$(cd "$APKSIM_SHARED_CLASSES" && pwd -P)"
+    if [[ "$SHARED_REAL" == */cache/classes && "$SHARED_REAL" != *[\"\\]* ]]; then
+      SHARED_RULE="
+(allow file-write* (subpath \"$SHARED_REAL\"))"
+    else
+      SHARED_REAL=""
+    fi
   fi
   RSQ="$(mkdir -p "$STATE" && cd "$STATE" && pwd -P | sed 's/[][\\.*^$()+?{}|]/\\&/g')"
   RRQ="$(printf '%s' "$RR" | sed 's/[][\\.*^$()+?{}|]/\\&/g')"
@@ -1527,7 +1533,7 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     RST="$(mkdir -p "$STATE" && cd "$STATE" && pwd -P)"
     TS_WRITABLE=("$RST" "$RR/work")
     # A file's own name and its temporary names (.apksim-tmp, and .secrets for a fetch) are written too.
-    for TS_W in "${BUNDLES:-}" "${COVERAGE_DIR:-}" "${RECORD_DIR:-}" "${REPLAY_OUT:-}" "${TEST_OUTPUTS:-}" \
+    for TS_W in "${SHARED_REAL:-}" "${BUNDLES:-}" "${COVERAGE_DIR:-}" "${RECORD_DIR:-}" "${REPLAY_OUT:-}" "${TEST_OUTPUTS:-}" \
         "${NET_RECORD_FILE:-}" "${NET_RECORD_FILE:+$NET_RECORD_FILE.apksim-tmp}" \
         "${TRACE_FILE:-}" "${TRACE_FILE:+$TRACE_FILE.apksim-tmp}" \
         "${PROFILE_FILE:-}" "${PROFILE_FILE:+$PROFILE_FILE.apksim-tmp}" \

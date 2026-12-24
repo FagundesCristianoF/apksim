@@ -2458,7 +2458,11 @@ public class Host {
         if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
       }
       case SimWindow.KEY -> {
-        if (!controls.systemKey((int) e.value())) sendKey((int) e.value(), (int) e.x(), now);
+        // An unmodified Back goes the way the BACK case sends it, so a predictive-back app's callback gets it.
+        boolean back = (int) e.value() == KeyEvent.KEYCODE_BACK && e.x() == 0;
+        if (back && dispatchPredictiveBack()) {
+          // Taken by the app's own callback.
+        } else if (!controls.systemKey((int) e.value())) sendKey((int) e.value(), (int) e.x(), now);
         if (gridHz() < 120) postInputFrames = 4;
         if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
       }
