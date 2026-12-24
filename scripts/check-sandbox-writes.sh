@@ -140,7 +140,7 @@ trustrun() {  # the options given, then the probes: the trust store (named), a s
   out="$(APKSIM_STANDBY=0 APKSIM_SANDBOX_TEST="if ( cat \"$HOME/.config/x/trust.p12\" >/dev/null ) 2>/dev/null; then echo trust read; else echo trust refused; fi
     if ( cat \"$HOME/.config/x/other.p12\" >/dev/null ) 2>/dev/null; then echo other read; else echo other refused; fi
     if ( cat \"$HOME/.config/x/dir/inside\" >/dev/null ) 2>/dev/null; then echo dir read; else echo dir refused; fi" \
-    "$CO/apksim" "${opts[@]}" "$T/app.apk" 2>&1 || true)"
+    "${TRUST_APKSIM:-$CO/apksim}" "${opts[@]}" "$T/app.apk" 2>&1 || true)"
   printf '%s\n' "$out"
 }
 out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/.config/x/trust.p12")"
@@ -235,5 +235,25 @@ check_eq "a beamed app prints nothing about its trust store" \
 mkdir -p "$HOME/a b*"; ln -s ../.config/x/trust.p12 "$HOME/a b*/trust store.p12"
 out="$(trustrun --jvm -Djavax.net.ssl.trustStore="$HOME/a b*/trust store.p12")"
 check "a trust store in a folder with a space and a star is readable through its link" "$out" "trust read"
+# A link an app planted in a folder it may write (under the home folder) gets no read rule: the state folder, another
+# option's folder, a trace file's temporary name, and the state folder named in another letter case on a
+# case-insensitive file system (where the same folder has a different path text).
+ln -s "$HOME/.config/x/trust.p12" "$STATE/planted-state.p12"
+out="$(TRUST_APKSIM="$INST/apksim" trustrun --jvm -Djavax.net.ssl.trustStore="$STATE/planted-state.p12")"
+check "a link planted in the state folder under the home folder into a denied one: trust refused" "$out" "trust refused"
+mkdir -p "$HOME/out"; ln -s "$HOME/.config/x/trust.p12" "$HOME/out/planted-out.p12"
+out="$(trustrun --test-outputs "$HOME/out" --jvm -Djavax.net.ssl.trustStore="$HOME/out/planted-out.p12")"
+check "a link planted in a --test-outputs folder under the home folder into a denied one: trust refused" "$out" "trust refused"
+ln -s "$HOME/.config/x/trust.p12" "$HOME/tr.apksim-tmp"
+out="$(trustrun --trace "$HOME/tr" --jvm -Djavax.net.ssl.trustStore="$HOME/tr.apksim-tmp")"
+check "a link planted at a trace file's temporary name under the home folder into a denied one: trust refused" "$out" "trust refused"
+LOWER="$HOME/$(printf '%s' 'Library/Application Support/apksim' | tr '[:upper:]' '[:lower:]')"
+if [[ "$LOWER" != "$STATE" && -d "$LOWER" && "$LOWER" -ef "$STATE" ]]; then
+  ln -s "$HOME/.config/x/trust.p12" "$STATE/planted-case.p12"
+  out="$(TRUST_APKSIM="$INST/apksim" trustrun --jvm -Djavax.net.ssl.trustStore="$LOWER/planted-case.p12")"
+  check "the state folder in another letter case (case-insensitive file system): trust refused" "$out" "trust refused"
+else
+  echo "ok   the state folder in another letter case: skipped (the file system is case sensitive)"
+fi
 rm -f "$(dirname "$LINK")/apksim-0123456789ab"
 exit "$fails"
