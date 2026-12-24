@@ -199,7 +199,7 @@ under the home folder and outside the folders the profile lets the app write (ST
 options), and no link on the way lies in such a folder or outside the home folder (system links such as `/var` sit in
 `/` and are trusted), so a link an app planted there gets nothing. A file outside the home folder is readable already
 and gets no rule. A refused or missing trust store, or one with a `"` or `\`, prints one line on stderr; `NONE` prints
-nothing. Never a folder; not in a beamed app's profile. `scripts/check-sandbox-writes.sh` checks it. A warm standby is
+nothing. Never a folder; not in a beamed app's profile. Not done: a folder that only an earlier run could write (another `--test-outputs`, another checkout's `work/`) is not known to this run, so a link planted there is not refused. `scripts/check-sandbox-writes.sh` checks it. A warm standby is
 not used for such a launch (the option is not one a standby takes), so its profile is never stale. Not done: the proxy
 for WebKit pages (webview.md).
 

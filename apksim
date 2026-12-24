@@ -1464,13 +1464,18 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     TS_K=$((TS_K + 1))
   done
   TS_REAL=""; TS_RULE=0
-  # ts_writable PATH: 0 when PATH lies in a folder the profile lets the app write (TS_WRITABLE, set below).
+  # ts_writable PATH: 0 when PATH, or a folder above it, is one the profile lets the app write (TS_WRITABLE, set below).
+  # By identity (-ef): a case-insensitive disk has one folder under several texts. Text too, for what does not exist yet.
   ts_writable() {
-    local i
-    for ((i = 0; i < ${#TS_WRITABLE[@]}; i++)); do
-      case "$1/" in "${TS_WRITABLE[i]}"/*) return 0 ;; esac
+    local p="$1" i
+    while :; do
+      for ((i = 0; i < ${#TS_WRITABLE[@]}; i++)); do
+        case "$p/" in "${TS_WRITABLE[i]}"/*) return 0 ;; esac
+        [[ "$p" -ef "${TS_WRITABLE[i]}" ]] && return 0
+      done
+      [[ "$p" != / ]] || return 1
+      p="${p%/*}"; [[ -n "$p" ]] || p=/
     done
-    return 1
   }
   # trust_real PATH: sets TS_REAL (the file's real path) and TS_RULE (1 when a read rule may be added); returns 1 when
   # PATH is no readable regular file. d is the real folder reached so far (it holds no link) and rest the components
@@ -1511,9 +1516,14 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
     # The folders the profile lets the app write: STATE, a checkout's work/, and the options' own folders and files.
     RST="$(mkdir -p "$STATE" && cd "$STATE" && pwd -P)"
     TS_WRITABLE=("$RST" "$RR/work")
+    # A file's own name and its temporary names (.apksim-tmp, and .secrets for a fetch) are written too.
     for TS_W in "${BUNDLES:-}" "${COVERAGE_DIR:-}" "${RECORD_DIR:-}" "${REPLAY_OUT:-}" "${TEST_OUTPUTS:-}" \
-        "${NET_RECORD_FILE:-}" "${TRACE_FILE:-}" "${PROFILE_FILE:-}" "${PROFILE_STARTUP_FILE:-}" "${NET_FETCH_FILE:-}" \
-        "${NET_FETCH_FILE:+$NET_FETCH_FILE.secrets}"; do
+        "${NET_RECORD_FILE:-}" "${NET_RECORD_FILE:+$NET_RECORD_FILE.apksim-tmp}" \
+        "${TRACE_FILE:-}" "${TRACE_FILE:+$TRACE_FILE.apksim-tmp}" \
+        "${PROFILE_FILE:-}" "${PROFILE_FILE:+$PROFILE_FILE.apksim-tmp}" \
+        "${PROFILE_STARTUP_FILE:-}" "${PROFILE_STARTUP_FILE:+$PROFILE_STARTUP_FILE.apksim-tmp}" \
+        "${NET_FETCH_FILE:-}" "${NET_FETCH_FILE:+$NET_FETCH_FILE.apksim-tmp}" \
+        "${NET_FETCH_FILE:+$NET_FETCH_FILE.secrets}" "${NET_FETCH_FILE:+$NET_FETCH_FILE.secrets.apksim-tmp}"; do
       if [[ -n "$TS_W" ]]; then TS_WRITABLE+=("$TS_W"); fi
     done
     if [[ "$TS_OPT" == *[\"\\]* ]]; then
