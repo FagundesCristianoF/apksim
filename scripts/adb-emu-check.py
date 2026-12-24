@@ -7,14 +7,15 @@ a raw socket (when ~/.emulator_console_auth_token has one), and `kill`, which mu
 with no token file `adb emu ping` still prints its reply (adb's client skips two OKs even when it sends no auth),
 an unreadable token file makes the console refuse every command (fails closed), and an empty one opens it again.
 Last, `--adb emulator:N`: the place it asks for; another when something listens on N + 1 at every address; and with the
-whole range taken (the check holds what is free of it for a few seconds) `localhost:PORT`, connected to the adb server
-and gone from it after Ctrl-C.
+whole range taken (the check holds what is free of it for a few seconds) `localhost:PORT`, connected to the adb server,
+where `adb install` of another build answers and leaves it, and gone from it after Ctrl-C.
 
   scripts/adb-emu-check.py APK        (Mac, by hand; adb from PATH, or $ADB)
 
 It starts its own headless instance and the adb server if none runs. Exits non-zero with the reason on the first
 failure. Ports 5554-5585 are adb's emulator range: a running emulator keeps its pair, the instance takes the next.
 """
+import importlib.util
 import os
 import re
 import signal
@@ -26,6 +27,9 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADB = os.environ.get("ADB", "adb")
+_spec = importlib.util.spec_from_file_location("adb_check", os.path.join(ROOT, "scripts", "adb-check.py"))
+adb_check = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(adb_check)
 
 
 def fail(why):
@@ -173,6 +177,19 @@ def one_place():
         if not serial.startswith("localhost:"):
             kill(proc, log, serial)
             fail("a full range gave " + serial)
+        # An install starts the instance over: adb hears the answer, and the serial stays though a place is free by now.
+        other = log.name + ".apk"
+        adb_check.rebuilt(sys.argv[1], other, b"1")
+        [s.close() for s in held if s]
+        try:
+            rc, out = adb("-s", serial, "install", "-r", other)
+            where = adb("-s", serial, "shell", "pm", "path", "dev.apksim.composeapp")[1]
+        finally:
+            os.unlink(other)
+        if "Success" not in out or "/updates/" not in where:
+            proc.kill()
+            fail("adb install with the range full: %r, then pm path %r" % (out, where))
+        print("ok: with the range full, adb install -r answers and " + serial + " goes on")
         proc.send_signal(signal.SIGINT)
         proc.wait(timeout=30)
         os.unlink(log.name)

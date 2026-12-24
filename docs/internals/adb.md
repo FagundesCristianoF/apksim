@@ -234,7 +234,8 @@ an isolated `$HOME`: `emu ping` with no token file, an unreadable one refusing `
 keeps its serial. When N is taken, the others are tried from 5584 down: a real emulator takes the lowest free pair, and
 the first one stays `emulator-5554`. With all sixteen taken it does not fail as `emulator` does: it listens on an
 ordinary loopback port, sends the adb server `host:connect:localhost:PORT` from a thread (the server connects before it
-answers) and `host:disconnect:` of the same serial when it ends, else adb keeps an `offline` line for it. Never another
+answers) and `host:disconnect:` of the same serial when it ends, else adb keeps an `offline` line for it. A restart for `adb install` or
+`am force-stop` hands its connections on, so it sends neither, and stays there though a place is free by then. Never another
 `host:` request: it is the adb server of every device on the Mac. A `kill -9` leaves the line. `adb_place` gives a
 seventeenth instance and later ones the place the fewest have, so each still asks for one place. An instance that is
 Google's emulator has a port of its own above that range (manager.md "Android emulator instances").

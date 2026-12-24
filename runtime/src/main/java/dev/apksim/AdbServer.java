@@ -113,7 +113,8 @@ final class AdbServer {
     ServerSocket console = null;
     ServerSocket server = null;
     int kept = Restarts.adbPort() - 1;  // a restarted instance stays the emulator-N it was
-    for (int i = -1; i <= 16 && server == null; i++) {
+    boolean ordinary = first != 0 && kept > 5584;  // or the localhost:PORT, though a pair is free by now
+    for (int i = ordinary ? 17 : -1; i <= 16 && server == null; i++) {
       // Plain `emulator` from the bottom; emulator:N from the top, as a real emulator takes the lowest.
       int n = i == -1 ? kept : i == 0 ? first : first == 0 ? 5552 + 2 * i : 5586 - 2 * i;
       if (n < 5554 || n > 5584) continue;
@@ -130,12 +131,17 @@ final class AdbServer {
       if (first == 0) throw new IOException(full);
       server = ordinary(Restarts.adbPort(), 0, lo);
       told(server);
+      boolean adopted = Updates.adopt();
       serve(server);
-      System.err.println("[apksim] " + full + ": adb device on localhost:" + port + " instead, without `adb emu`");
+      System.err.println("[apksim] " + (ordinary ? "--adb emulator: as before the restart" : full) + ": adb device on localhost:"
+          + port + " instead, without `adb emu`");
       String serial = "localhost:" + port;
-      Runnable gone = () -> EmulatorConsole.askServer("host:disconnect:" + serial);  // else adb keeps an offline entry
+      Runnable gone = () -> {  // else adb keeps an offline entry; not when the next instance goes on with its connection
+        if (!handing) EmulatorConsole.askServer("host:disconnect:" + serial);
+      };
       Standby.onHalt(gone);
       Runtime.getRuntime().addShutdownHook(new Thread(gone, "apksim-adb-disconnect"));
+      if (adopted) return;  // the adb server is connected still
       Thread t = new Thread(() -> System.err.println("[apksim] adb: " + (EmulatorConsole.askServer("host:connect:" + serial)
           ? "the adb server was asked to connect to " + serial : "no adb server running: adb connect " + serial)), "apksim-adb-connect");
       t.setDaemon(true);
@@ -204,6 +210,9 @@ final class AdbServer {
     int[] sockets;
   }
 
+  /** Whether the next instance is about to go on with this one's connections. */
+  private static volatile boolean handing;
+
   /** The installs this instance still owes the last one's clients an answer, or null: {@link #loaded}. */
   private static volatile java.util.concurrent.CountDownLatch owed;
   private static final java.util.concurrent.CountDownLatch LOADED = new java.util.concurrent.CountDownLatch(1);
@@ -251,6 +260,7 @@ final class AdbServer {
       h.connections.add(c);
     }
     h.sockets = sockets.stream().mapToInt(Integer::intValue).toArray();
+    handing = h.sockets.length > 0;
     to.writeInt(h.sockets.length);
     for (Connection c : h.connections) c.write(to);
     return h;
@@ -258,6 +268,7 @@ final class AdbServer {
 
   /** No instance took them: this one's go on where they stopped, so the client hears why. */
   static void resume(Handed h) {
+    handing = false;
     for (int i = 0; i < h.sockets.length; i++) h.connections.get(i).resume(h.sockets[i]);
   }
 
