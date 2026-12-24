@@ -38,8 +38,8 @@
     - `runtime/src/main/java/dev/apksim/KnownGaps.java`: the words for `webview`
     - `runtime/src/main/java/dev/apksim/ShadowSimCookieManager.java`: `Pages`, which both engines implement, `Cookie.partition` and its column
       in the file, and `refresh` before the list is used
-    - `runtime/src/main/java/dev/apksim/InstallState.java`: `standInWebView` sets the package on `WebShadows`, beside upstream's
-      `webviewupdate` service
+    - `runtime/src/main/java/dev/apksim/InstallState.java`: the comment of `standInWebView`. The package goes through upstream's
+      `webviewupdate` service, and `WebShadows` reads it from there
     - `runtime/src/main/java/dev/apksim/WebViewUpdateService.java`: its comment, and the package with its signer (13), as
       `WebShadows` has it: WebViewFactory compares the two
     - `runtime/src/main/java/dev/apksim/Host.java`: what `settle` waits for, and `WebViews.exit`
