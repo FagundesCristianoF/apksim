@@ -8,14 +8,22 @@ import Testing
     @Observable final class Search {
         var chips: [TokenField.Chip] = []
         var text = ""
+        var focus = 0
+        /// Another one is another field, as in the toolbar at another width.
+        var place = 0
+        var rows: [TokenField.Row] = []
+        var isOpen = false
     }
 
     private struct Line: View {
         @Bindable var search: Search
+        let typing: CommandTextField.Typing
 
         var body: some View {
-            TokenField(label: "Tìm instance", chips: search.chips, text: $search.text, rows: [], singleLine: true,
+            TokenField(label: "Tìm instance", chips: search.chips, text: $search.text, rows: search.rows, singleLine: true,
+                       focus: search.focus, typing: typing, elsewhere: { search.isOpen = $0.isOpen },
                        accept: { _ in }, remove: { id in search.chips.removeAll { $0.id == id } })
+                .id(search.place)
         }
     }
 
@@ -24,7 +32,7 @@ import Testing
     init() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 40), styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Line(search: search))
+        window.contentView = NSHostingView(rootView: Line(search: search, typing: CommandTextField.Typing()))
     }
 
     /// Lets SwiftUI bring the views up to date.
@@ -95,17 +103,65 @@ import Testing
         try await settle()
         let two = try measure()
         #expect(two.seen == two.all && two.all == 2 * one.all + 5 && two.field == 1000 - 18 - two.all - 5)
-        // The narrowest search that holds a whole chip and the 80 points to type in.
+        // The narrowest search that holds a whole chip and the insertion point.
         search.chips = chips(1)
-        try await settle(18 + one.all + 5 + 80)
+        try await settle(18 + one.all + 5 + 12)
         let tight = try measure()
-        #expect(tight.seen == tight.all && tight.field == 80)
+        #expect(tight.seen == tight.all && tight.field == 12)
+        // Typing takes 80 points, and the newest chip keeps the button at its end.
+        window.makeFirstResponder(try field())
+        search.text = "chat"
+        try await settle()
+        let typed = try measure()
+        #expect(typed.seen < typed.all && typed.end == typed.all && typed.field == 80 && isTyping)
+        search.text = ""
         // More of them scroll, at the newest one also after the window gets narrower.
         search.chips = chips(6)
         for width in [900, 500, 300] as [CGFloat] {
             try await settle(width)
             let six = try measure()
-            #expect(six.seen < six.all && six.end == six.all && six.field == 80, "\(width) points")
+            #expect(six.seen < six.all && six.end == six.all && six.field == 12, "\(width) points")
+        }
+    }
+
+    @Test func anotherFieldDoesNotTakeTheKeyboard() async throws {
+        search.focus = 1
+        try await settle()
+        #expect(isTyping)
+        window.makeFirstResponder(nil)
+        try await settle()
+        search.place = 1
+        try await settle()
+        #expect(!isTyping)
+        // The next request is one to the new field.
+        search.focus = 2
+        try await settle()
+        #expect(isTyping)
+    }
+
+    @Test func anotherFieldGoesOnWhereSomebodyWasTyping() async throws {
+        search.text = "galaxy"
+        try await settle()
+        let old = try field()
+        window.makeFirstResponder(old)
+        old.currentEditor()?.selectedRange = NSRange(location: 3, length: 0)
+        search.place = 1
+        try await settle()
+        let new = try field()
+        #expect(new !== old && isTyping)
+        #expect(new.currentEditor()?.selectedRange == NSRange(location: 3, length: 0))
+    }
+
+    @Test func anotherFieldKeepsTheRowsAsTheyWere() async throws {
+        (search.text, search.rows) = ("app:ch", [.init(id: "chat", title: "Chat")])
+        try await settle()
+        window.makeFirstResponder(try field())
+        for (key, isOpen) in [(#selector(NSResponder.moveDown(_:)), true), (#selector(NSResponder.cancelOperation(_:)), false)] {
+            (window.firstResponder as? NSTextView)?.doCommand(by: key)
+            try await settle()
+            search.place += 1
+            try await settle()
+            #expect(isTyping && search.isOpen == isOpen)
         }
     }
 }

@@ -6,6 +6,8 @@ import SwiftUI
     static let body = NSFont.systemFont(ofSize: 14)
     static let number = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .regular)
     static let rowHeight: CGFloat = 32
+    /// The screen of a device that is on.
+    static let liveScreen = NSColor(srgbRed: 0.17, green: 0.2, blue: 0.26, alpha: 1)
     private static var symbols: [String: NSImage] = [:]
 
     static func symbol(_ name: String) -> NSImage? {
@@ -107,7 +109,7 @@ extension RunState {
     func stateDetail(_ i: Instance) -> String {
         switch i.state {
         case .running: i.stage?.title ?? Format.uptime(i.lastOpened)
-        case .queued: queuePosition(i.id).map { "Thứ \($0) trong hàng" } ?? ""
+        case .queued: queuePosition(i.id).map { $0 == 1 && isShortOfMemory ? "Chờ RAM trống" : "Thứ \($0) trong hàng" } ?? ""
         case .starting: i.stage?.title ?? i.state.title
         case .stopping: i.state.title
         case .failed: i.fault?.title ?? ""
