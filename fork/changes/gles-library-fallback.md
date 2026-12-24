@@ -9,7 +9,7 @@
   - Native code's EGL gets the folder Java's library came from when Java loaded one first, as they share its display.
 - Touches:
   - Upstream files changed:
-    - `runtime/src/main/java/dev/apksim/gl/Gl.java`: `libraryDirs`, `libraryDir`, `load`
+    - `runtime/src/main/java/dev/apksim/gl/Gl.java`: `libraryDirs` (what `apksim gles install` fetched, upstream 1228, is one of them), `libraryDir`, `load`
 - Proof: on a Mac with the Android emulator installed, after building the test app, GlesTest passes with a broken library
   named first:
 

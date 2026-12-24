@@ -182,8 +182,9 @@ modes_uiautomator() {
   # --start-activities
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-start.xml -e startActivities true \
-    -e class dev.apksim.composeapp.StartActivityTest,dev.apksim.composeapp.StackWindowsTest,dev.apksim.composeapp.LeftOpenActivityTest \
+    -e class dev.apksim.composeapp.StartActivityTest,dev.apksim.composeapp.StackWindowsTest,dev.apksim.composeapp.LeftOpenActivityTest,dev.apksim.composeapp.ActivityMonitorWaitTest \
     -- --start-activities
+  python3 scripts/ci-no-skips.py tests/junit-start.xml 33
   up=dev.apksim.composeapp.upgrade
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-upgrade-start.xml -e startActivities true \
@@ -201,7 +202,7 @@ modes_device() {
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-camera-fake.xml -e class dev.apksim.composeapp.CameraTest,dev.apksim.composeapp.CameraLeftOpenTest \
     -e camera fake -- --camera fake
-  python3 scripts/ci-no-skips.py tests/junit-camera-fake.xml 14
+  python3 scripts/ci-no-skips.py tests/junit-camera-fake.xml 16
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-camera-off.xml -e camera off \
     -e class dev.apksim.composeapp.CameraTest#theCameraFeaturesFollowTheOption,dev.apksim.composeapp.CameraTest#cameraManagerListsABackAndAFrontCameraOrNone \
@@ -247,6 +248,10 @@ for f, want in zip(sys.argv[1:], (2, 1, 2, 2)):
     assert len(ran) == want, f"{f}: {len(ran)} tests ran, expected {want}"
 print("fold tests ran open and closed")
 EOF
+  # A watch's square display
+  python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
+    --xml tests/junit-square.xml -e class dev.apksim.composeapp.DisplayDetailsTest#aSquareDisplayStartsUpright -- --device watch
+  python3 scripts/ci-no-skips.py tests/junit-square.xml 1
   # Animation scale
   python3 scripts/instrument.py --apksim "$INST" app.apk test.apk \
     --xml tests/junit-animscale.xml -e class dev.apksim.composeapp.AnimScaleOptionTest -e animScale 0 -- --anim-scale 0

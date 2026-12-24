@@ -93,6 +93,12 @@ class Instance:
             print(cmd, file=f, flush=True)
             return f.readline().strip()
 
+    def refused(self, *commands):
+        """Each answers an error, and `checked` says that it failed: a script or an agent goes by that word."""
+        for c in commands:
+            answer = self.send("checked google-account " + c)
+            assert answer.startswith("failed error: "), f"{self.name}: {c}: {answer}"
+
     def configure(self, **q):
         self.send("open gsifixture://config?" + urllib.parse.urlencode(q))
         self.wait(r"CONFIG#\d+ OK")
@@ -170,8 +176,7 @@ class Instance:
         self.wait_shown(f"{who}@example.com")
         shown = self.send("nodes")
         assert "Add an" not in shown, f"{self.name}: {label}: {shown}"
-        answer = self.send("google-account add")
-        assert answer.startswith("error: "), f"{self.name}: {label}: {answer}"
+        self.refused("add", "pick nobody@example.com")
         self.choose(who)
         return self.result(label, n, want)
 
@@ -325,6 +330,7 @@ def failures(tmp, idp):
     i.send("google-account cancel")
     i.result("LEGACY", n, r"ApiException\(12501\)")
     assert i.send("google-account list") == "carol@example.com"  # nobody a check refused was kept
+    i.refused("url", "add", "pick carol@example.com", "remove nobody@example.com", "nonsense")
     # A refresh the provider no longer takes: the browser again.
     i.quit()
     i = Instance(tmp, "web-again", "web", "--google-sign-in", str(idp.config))
@@ -397,6 +403,29 @@ def named(tmp, idp):
             i.quit()
     assert i.slot().name == "work" and "dave@" in i.accounts_file().read_text(), i.slot()
     i.expect("SILENT", r"^OK email=dave@example\.com .*idToken=true")
+    # A file picker opened and closed while a sign-in waits for the browser has nothing to do with it.
+    picked = tmp / "state/picked.txt"
+    picked.write_text("a file\n")
+    for label, answer, want in (("CREDMAN", "cancel", r"^OK pick result=0 file=false"), ("GSIINTENT", str(picked), r"^OK pick result=-1 file=true")):
+        n = i.press(label)
+        i.until("choosing")
+        i.another()
+        i.until("waiting for the browser")
+        i.send("open gsifixture://pick")
+        p = i.wait(r"PICK#(\d+) START")[1]
+        i.wait("file picker waiting")
+        i.send("pick " + answer)
+        i.result("PICK", p, want)
+        assert i.send("google-account status").startswith("waiting for the browser"), f"{label}, pick {answer}: {i.send('google-account status')}"
+        i.browse("erin")
+        i.result(label, n, token("erin"))
+    # A restart ends what asked, and the sign-in with it.
+    i.press("CREDMAN")
+    i.until("choosing")
+    i.another()
+    i.until("waiting for the browser")
+    i.send("restart")
+    i.until("idle")
     return i
 
 

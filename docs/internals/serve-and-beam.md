@@ -17,7 +17,7 @@ auto`, warm when the standby is ready: by default on the Mac and Linux, `--warm-
 the rest goes to `STATE/serve/logs/<session>.log`). Serve opens two control connections: commands, pipelined, and
 `stream ... bars` (the system bars drawn into the frames, as the Mac window draws them: `StreamBars`, issue 738),
 after which `FrameStream` sends each presented frame that differs from the last as a JPEG (Android's encoder,
-on its own thread; `redraw` makes the Host draw one for a new subscriber), or as VP9 / H.264 when the tab asked
+on its own thread; `redraw` makes the Host draw one for a new subscriber, or, for an app in the background, which draws nothing, gives it the placeholder the window shows, `FrameStream.placeholder`; `FrameStream.hidden` drops every other frame meanwhile, such as the black one a `shot` draws after the idle trim; the last subscriber to go takes the buffers and the encoder thread with it, so the next never starts with an old frame: `client-check.sh`), or as VP9 / H.264 when the tab asked
 (`codec=vp9,h264` or `codec=h264`, sent by the page after probing WebCodecs `VideoDecoder.isConfigSupported` for `vp09.00.41.08` and `avc1.640033`) and the instance has a matching encoder (`VideoEncoder`: `Vp9Encoder` via `libvp9enc.so` on Linux, `H264Encoder` via VideoToolbox on macOS or OpenH264/x264 in the image; "Linux encoder" below), answered `c vp9`/`c h264`/`c jpeg`: no reordering, keyframes only at the start, a size change or a `key`
 request, and a still screen encoded twice more to sharpen it; `--bitrate` (4000 kbps, pinned when given; otherwise `serve`
 adapts between 1000 and 16000 kbps with `serve.BitrateAdaptor` via `bitrate KBPS` on the stream connection, updating
@@ -720,8 +720,14 @@ deadline and stops on the first error. The check counts taps across a timeout an
 - `FrameStream`: the screen as JPEG or H.264 frames for `apksim serve` (see "apksim serve"; H.264 is
   `video/H264Encoder`: VideoToolbox in `native/h264enc.m`, OpenH264 opened at run time in
   `native/linux/h264enc_linux.c`, `libh264enc`). On the Mac it opens a low-latency session, or an ordinary one when
-  that does not open or fails its first frame: a macOS VM's paravirtualized encoder opens a low-latency session and
-  then fails every frame (-12908), which used to leave the stream on JPEG there. `Control` serves each connection
+  that does not open, or fails or skips its first frame (only a failure keeps later encoders off low latency): a macOS VM's paravirtualized encoder opens a low-latency session and
+  then fails every frame (-12908), which used to leave the stream on JPEG there. The low-latency encoder also skips frames to stay
+  within its bit rate (no sample, `kVTEncodeInfo_FrameDropped`): `encode` then returns an empty array, and `FrameStream`
+  keeps the encoder and encodes the frame again 50 ms later if no newer one comes. Taken for a failure, as it was, each
+  skip opened an encoder, whose first keyframe made it skip the next frame: after a bit rate cut a slow tab got only
+  keyframes, about 30 a second, and often no pace, as a stream of keyframes never makes `Session` drop. After 1 s of
+  nothing but skips a new encoder does start, so that a low `--bitrate` cannot
+  leave an old picture up. A skipped refinement is tried again for up to 3 s, and the still frame follows it. `Control` serves each connection
   on its own thread, so one can stream while another drives.
 - `TabShell`: `tabshell limited|full BASE64`, an `adb shell` line a browser tab sent (`apksim serve` and `beam`,
   issue 397; docs/serve.md "Shell commands", docs/beam.md "adb commands in a session"), run by `AdbShell.runForTab` on

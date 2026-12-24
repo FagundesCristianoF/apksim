@@ -168,7 +168,7 @@ public class Main extends Activity {
     }
   }
 
-  /** What a CookieManager keeps to, before a page and behind one (issue 916). */
+  /** What a CookieManager keeps to, before a page and behind one (issue 916). Its answers to callbacks come after the call. */
   void rules(String o) {
     CookieManager c = CookieManager.getInstance();
     StringBuilder s = new StringBuilder("rules");
@@ -194,11 +194,13 @@ public class Main extends Activity {
     c.setCookie(o, "session=1");
     s.append(" / ").append(c.getCookie(o));
     c.removeSessionCookies(told);
-    s.append(' ').append(c.getCookie(o));
+    s.append(" / ").append(c.getCookie(o));
     web.postDelayed(() -> {
       s.append(" / ").append(c.getCookie(o));
-      c.removeAllCookies(ok -> c.setCookie(o, "after=1"));
-      say(s + " / " + c.getCookie(o));
+      c.removeAllCookies(ok -> {
+        c.setCookie(o, "after=1");
+        say(s + " / " + c.getCookie(o));
+      });
     }, 1100);
   }
 

@@ -9,7 +9,9 @@ apksim has only a silent stand-in for. An app that declares and uses none of it 
 
 The launch line must be word for word what `apksim compat` says of the same APK. Native crashes: the summary names the
 missing functions called before one and the library's others; a library's own system call (macOS only: issue 914) ends
-with a line naming the library. Exits 1 if any check fails."""
+with a line naming the library. On a Mac a WebView's pages load once its engine is installed: the
+lines of an instance without one are checked with -Dapksim.webview=false there, and that a page the Mac's WebKit loads
+(-Dapksim.webview=webkit), from memory or from an address (example.com, brought to this machine), has none. Exits 1 if any check fails."""
 import importlib.util
 import os
 from pathlib import Path
@@ -28,6 +30,9 @@ DECLARED = ("2 components with android:process (:remote) run in the app's one pr
             "isolated, sharedUserId is ignored")
 USES = {"webview": "WebView pages do not load", "telephony-sms": "SMS are not sent",
         "microphone": "MediaRecorder records silence"}
+PAGES = {"webview-network": "WebView does not call shouldInterceptRequest yet",
+         "webview-input": "WebView pages have no date, time, colour or file picker",
+         "webview-dialogs": "WebView pages have no alert"}  # where WebKit loads them (dev.apksim.webview)
 failures = 0
 
 
@@ -52,11 +57,11 @@ def static():
     check("compat lists them as a finding", len(finding) == 1 and DECLARED in finding[0], str(finding))
     source = (ROOT / "runtime/src/main/java/dev/apksim/KnownGaps.java").read_text()
     table = dict(re.findall(r'"([a-z-]+)", "([^"]+)"', source[source.index("USES = Map.of("):].split(";", 1)[0]))
-    check("KnownGaps.USES is what this script expects", table.keys() == USES.keys()
-          and all(table[k].startswith(v) for k, v in USES.items()), str(table))
-    for key in table:
+    check("KnownGaps.USES is what this script expects", table.keys() == USES.keys() | PAGES.keys()
+          and all(table[k].startswith(v) for k, v in (USES | PAGES).items()), str(table))
+    for key in USES:
         status = compat.audit.STATUS.get(key, ("absent",))[0]
-        want = "partial" if key == "webview" else "missing"  # WebView: only where its engine is not installed or cannot run
+        want = "partial" if key == "webview" else "missing"  # WebView: only where no engine runs
         check(f"{key} is `{want}` in subsystem-audit.py's table", status == want, status)
     page = (ROOT / "website/pages/limitations.md").read_text()
     for anchor in ("## One process per app", "## WebView pages"):
@@ -71,10 +76,10 @@ def launches():
     image = os.environ.get("APKSIM")
     mac = sys.platform == "darwin" and platform.machine() == "arm64" and not image
 
-    def launch(name, *features, apk="gaps-fixture.apk", jvm=None):
-        args = ["--exit-after-first-frame"] + (["--jvm", jvm] if jvm else []) + [a for f in features for a in ("--feature", "gapsfixture." + f)]
-        # --no-network: a WebView has no engine there, also on a Mac where `apksim browser install` was run.
-        cmd = [*shlex.split(image), *args, apk] if image else [str(ROOT / "apksim"), "--headless", "--no-network", *args, str(out / apk)]
+    def launch(name, *features, apk="gaps-fixture.apk", jvm=None, pages=False):
+        flags = ([jvm] if jvm else []) + ([f"-Dapksim.webview={'webkit' if pages else 'false'}"] if mac else [])
+        args = ["--exit-after-first-frame"] + (["--network-host", "example.com=127.0.0.1:1"] if pages else []) + [a for f in flags for a in ("--jvm", f)] + [a for f in features for a in ("--feature", "gapsfixture." + f)]
+        cmd = [*shlex.split(image), *args, apk] if image else [str(ROOT / "apksim"), "--headless", *args, str(out / apk)]
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=300)
         (out / (name + ".log")).write_text(r.stdout)
         # A signal as a shell says it (a cold launch is the JVM itself, which abort() ends).
@@ -83,7 +88,7 @@ def launches():
     def said(lines, start="[apksim] known gaps: "):
         return [l for l in lines if l.startswith(start)]
 
-    code, lines = launch("quiet", "web-blank", apk="gaps-fixture-quiet.apk")
+    code, lines = launch("quiet", "web-blank", apk="gaps-fixture-quiet.apk", pages=True)
     check("an app that meets no known gap says nothing (a WebView warmed up with about:blank)",
           code == 0 and any("did web-blank" in l for l in lines) and not any("known gap" in l for l in lines),
           "\n".join(lines[-15:]))
@@ -103,6 +108,15 @@ def launches():
         check(f"{what}: one line names WebView.{call}", code == 0 and len(mine) == 1
               and f"the app called WebView.{call}. {USES['webview']}" in mine[0] and mine[0].endswith("#webview-pages"),
               f"exit {code}\n" + "\n".join(mine or lines[-15:]))
+
+    if mac:
+        for what, call in (("web-url", None), ("web-headers", None), ("web-post", None), ("web-file", None), ("web-data", None), ("web-base", None)):
+            code, lines = launch("pages-" + what, what, apk="gaps-fixture-quiet.apk", pages=True)
+            mine = said(lines)
+            check(f"{what} where pages load: " + (f"one line names WebView.{call} and what is missing" if call else "nothing is said"),
+                  code == 0 and any("did " + what in l for l in lines) and not any("no INTERNET permission" in l for l in lines) and len(mine) == (1 if call else 0)
+                  and all(f"the app called WebView.{call}. {PAGES['webview-network']}" in l and l.endswith("#webview-pages") for l in mine),
+                  f"exit {code}\n" + "\n".join(mine or lines[-15:]))
 
     code, lines = launch("uses", "web-url", "web-post", "sms", "recorder", apk="gaps-fixture-quiet.apk")
     mine, last = said(lines), said(lines, "[apksim] known gaps in this run: ")

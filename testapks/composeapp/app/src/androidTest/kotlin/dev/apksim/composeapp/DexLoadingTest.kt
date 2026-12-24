@@ -852,6 +852,34 @@ class DexLoadingTest {
     return checkNotNull(System.clearProperty("ownicu.answers"))
   }
 
+  /**
+   * A plugin's library needs one of the app's that nobody has loaded: that one is the app's as ever, and finds nothing of the plugin's.
+   * Here only: on a device the plugin's namespace may not reach the app's libraries at all (not checked on one).
+   */
+  @Test
+  fun anAppsLibraryAPluginNeedsIsNotGivenThePlugins() {
+    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    ScopeFixture.loadOther() // the app's libscopeother.so, whose function answers 999
+    val natives = native(DexClassLoader(pluginApk().path, null, pluginLibraries("scope").path, host))
+    load(natives, "scopeplugin")
+    assertEquals(777, natives.getMethod("scope").invoke(null))
+    ScopeFixture.loadLate()
+    assertFalse(ScopeFixture.lateFindsThePlugins())
+  }
+
+  /**
+   * A library of the app's that was linked with -z global is in the global group of a plugin's libraries too: Android's
+   * linker gives a new namespace its parent's. Here only, as the plugin's library needs one of the app's (above).
+   */
+  @Test
+  fun aPluginsLibraryFindsTheAppsGlobalGroup() {
+    assumeTrue(System.getProperties().stringPropertyNames().any { it.startsWith("apksim.") })
+    ScopeFixture.loadGlobal()
+    val natives = native(DexClassLoader(pluginApk().path, null, pluginLibraries("scopeglobal").path, host))
+    load(natives, "scopeplugin")
+    assertEquals(3, natives.getMethod("scopeEverywhere").invoke(null))
+  }
+
   @Test
   fun aLibraryInsideTheApkIsLoaded() {
     val apk = pluginApk("inside.apk")
@@ -963,6 +991,27 @@ class DexLoadingTest {
     assertSame(first.classLoader!!.loadClass("dev.apksim.plugin.Tone"), found)
     assertPluginNatives(second)
     assertNotSame(found, second.getMethod("findTone").invoke(null))
+  }
+
+  @Test
+  fun aPluginsPathDlopenDistinguishesDirectories() {
+    val dirA = pluginLibraries("dlopenA")
+    val dirB = pluginLibraries("dlopenB")
+    val natives = native(DexClassLoader(pluginApk().path, null, dirA.path, host))
+    load(natives, "pluginfixture")
+    val dlopenPath = natives.getMethod("dlopenPath", String::class.java, Boolean::class.java)
+    val aGrand = File(dirA, "libonloadgrand.so").path
+    val bGrand = File(dirB, "libonloadgrand.so").path
+    // dirA/libonloadgrand.so is already loaded in this loader's space as libpluginfixture.so's dependency.
+    val hA = dlopenPath.invoke(null, aGrand, true) as Long
+    assertTrue("expected dirA handle", hA != 0L)
+    // dirB/libonloadgrand.so shares the basename but is a different file/inode: RTLD_NOLOAD must return NULL,
+    // and RTLD_NOW must load dirB's copy as a distinct handle rather than returning dirA's.
+    assertEquals(0L, dlopenPath.invoke(null, bGrand, true))
+    val hB = dlopenPath.invoke(null, bGrand, false) as Long
+    assertTrue("expected dirB handle", hB != 0L)
+    assertFalse("dirB handle must differ from dirA handle", hB == hA)
+    assertEquals(hB, dlopenPath.invoke(null, bGrand, true))
   }
 
   // ---- What a loader sees through its parent

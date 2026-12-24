@@ -14,13 +14,13 @@
 // every path outside /storage, /sdcard and /mnt/sdcard, each call is passed on unchanged. Not mapped: a relative path
 // that climbs out of external storage after a chdir into it (".." from its top reaches the slot's host folder), symlink targets (readlink of a link made with a device
 // target answers the host path it was written as), a descriptor's path (fcntl F_GETPATH; /proc/self/fd on Linux), the entries
-// fts_read walks (its root is mapped, its entries keep host paths), and child processes (exec'd programs start without
-// the mapping).
+// the host's fts_read walks (its root is mapped, its entries keep host paths; the app's own fts is bionic_fts.c, whose
+// entries keep device paths), and child processes (exec'd programs start without the mapping).
 //
 // The same calls serve the files of /proc an app reads about itself ("/proc" below): a Mac has none, and Linux's
 // describe the JVM. And, on a Mac, those under /sys/devices/system/cpu ("The processors" below), the program every app
 // process runs (/system/bin/app_process64, where /proc/self/exe leads), and Android's fonts (/system/fonts and
-// /system/etc/fonts.xml, nativeFonts) and certificate authorities (ca_path), which native code reads by path.
+// /system/etc/fonts.xml, nativeFonts), certificate authorities (ca_path) and time zones (tz_path), which native code reads by path.
 #include <jni.h>
 #include <errno.h>
 #include <limits.h>
@@ -138,8 +138,21 @@ static size_t ca_real_len;
 static int ca_path(const char *p) { return ca_vm && p && p[0] == '/' && (p[1] == 's' || p[1] == 'a') && (under(p, CACERTS) || under(p, CACERTS_OLD)); }
 static int ca_ready(void);
 
+// The time zones a device has, all in one file: bionic's, Go's, Rust's and Swift's own time zone code reads it by path, not a
+// host's folder with a file for each. Made at the first call on either path too (DevicePaths.tzdata). Only the files: the
+// folders they are in are not there.
+#define TZDATA "/apex/com.android.tzdata/etc/tz/tzdata"
+#define TZDATA_SYSTEM "/system/usr/share/zoneinfo/tzdata"
+static jmethodID tz_method;
+static char tz[PATH_MAX];
+static size_t tz_len;
+static char tz_real[PATH_MAX];
+static size_t tz_real_len;
+static int tz_path(const char *p) { return tz_method && p && p[0] == '/' && (p[1] == 's' || p[1] == 'a') && (!strcmp(p, TZDATA) || !strcmp(p, TZDATA_SYSTEM)); }
+static int tz_ready(void);
+
 /** Whether the answer to a call on [p] has to be turned back into a device path. */
-static int answers_device(const char *p) { return (active && device_path(p)) || proc_path(p) || font_path(p) || ca_path(p); }
+static int answers_device(const char *p) { return (active && device_path(p)) || proc_path(p) || font_path(p) || ca_path(p) || tz_path(p); }
 
 /** [in] (absolute) folded lexically into [out]: "//", "." and ".." taken out, a trailing '/' kept. 0 when too long. */
 static int fold(const char *in, char *out) {
@@ -188,6 +201,7 @@ static const char *map(const char *p, char *buf) {
   if (proc_path(p)) return map_proc(p, buf);
   if (font_path(p)) return join(buf, fonts, fonts_len, under(p, FONTS) ? p + strlen(FONTS) : "/fonts.xml") ? buf : p;
   if (ca_path(p)) return ca_ready() && join(buf, ca, ca_len, p + strlen(under(p, CACERTS) ? CACERTS : CACERTS_OLD)) ? buf : p;
+  if (tz_path(p)) return tz_ready() && join(buf, tz, tz_len, "") ? buf : p;
   if (!active || !device_path(p)) return p;
   char d[PATH_MAX], f[PATH_MAX];
   const char *src = p;
@@ -222,6 +236,7 @@ static void unmap(char *out) {
   if (proc_on && (swap_prefix(out, proc_root_real, proc_root_real_len, "") || swap_prefix(out, proc_root, proc_root_len, ""))) return;
   if (fonts_on && (swap_prefix(out, fonts_real, fonts_real_len, FONTS) || swap_prefix(out, fonts, fonts_len, FONTS))) return;
   if (ca_len && (swap_prefix(out, ca_real, ca_real_len, CACERTS) || swap_prefix(out, ca, ca_len, CACERTS))) return;
+  if (tz_len && (swap_prefix(out, tz_real, tz_real_len, TZDATA) || swap_prefix(out, tz, tz_len, TZDATA))) return;
   if (!active) return;
   if (swap_prefix(out, host_real, host_real_len, DEVICE_ROOT) || swap_prefix(out, host, host_len, DEVICE_ROOT)) return;
   if (swap_prefix(out, skel_real, skel_real_len, "") || swap_prefix(out, skel, skel_len, "")) return;
@@ -279,7 +294,7 @@ static int ftw_tramp(const char *p, const struct stat *s, int flag) {
   return ftw_fn(t, s, flag);
 }
 
-/** fts_open's paths mapped into [store] (the caller's array when nothing changes). Its entries' paths stay host ones. */
+/** The host's fts_open: its paths mapped into [store] (the caller's array when nothing changes); its entries' stay host ones. */
 static char *const *fts_paths(char *const *argv, char **store, char (*bufs)[PATH_MAX], size_t max) {
   size_t i = 0;
   int changed = 0;
@@ -419,7 +434,7 @@ __attribute__((visibility("default"))) long apksim_thread_id(void) {
 #endif
 }
 #ifdef __APPLE__
-/** The same for thread [t] of the process, as pthread_gettid_np has it; -1 when there is none. */
+/** The same of thread [t]; -1 when there is none. */
 __attribute__((visibility("default"))) long apksim_thread_id_of(pthread_t t) {
   uint64_t id = 0;
   if (pthread_threadid_np(t, &id)) return -1;
@@ -1154,7 +1169,7 @@ static int served_relative(int fd, const char *p, char *out) {
   return join(out, d, n + 1, p);
 }
 /**
- * Whether [p], from the folder [fd] when it is relative, is one of the kernel's files or folders or in BIN_DIR (proc_path), a system font or a certificate authority,
+ * Whether [p], from the folder [fd] when it is relative, is one of the kernel's files or folders or in BIN_DIR (proc_path), a system font, a certificate authority or the time zones,
  * where a call that would change something is refused: 1 with errno set.
  */
 static int proc_refuses_at(int fd, const char *p) {
@@ -1163,7 +1178,7 @@ static int proc_refuses_at(int fd, const char *p) {
     if (!fold(f, from)) return 0;
     p = from;
   }
-  if (font_path(p) || ca_path(p)) return errno = EROFS, 1;
+  if (font_path(p) || ca_path(p) || tz_path(p)) return errno = EROFS, 1;
   if (!proc_path(p) || !fold(p, f) || !kernels(f)) return 0;
   errno = under(f, BIN_DIR) ? EROFS : EACCES;
   return 1;
@@ -1501,6 +1516,30 @@ static int dp_copyfile(const char *p, const char *q, copyfile_state_t st, copyfi
   return copyfile(map(p, b1), map(q, b2), st, f);
 }
 INTERPOSE(dp_copyfile, copyfile)
+// Darwin's tmpfile blocks signals around file creation with sigprocmask, which on macOS changes every thread's
+// mask. Two overlapping calls (e.g. CursorWindow allocations) can leave even SIGBUS blocked on JVM threads and
+// hang the VM at a safepoint. Make the same anonymous stream without touching signal masks.
+static FILE *dp_tmpfile(void) {
+  const char *dir = getenv("APKSIM_TMPFILE_DIR");
+  if (!dir || !*dir) dir = getenv("TMPDIR");
+  if (!dir || !*dir) dir = "/tmp";
+  char path[PATH_MAX];
+  if (!join(path, dir, strlen(dir), "/apksim-tmp.XXXXXX")) {
+    errno = ENAMETOOLONG;
+    return NULL;
+  }
+  int fd = mkostemp(path, O_CLOEXEC);
+  if (fd < 0) return NULL;
+  if (unlink(path) == 0) {
+    FILE *file = fdopen(fd, "w+");
+    if (file) return file;
+  }
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return NULL;
+}
+INTERPOSE(dp_tmpfile, tmpfile)
 static int dp_mkstemp(char *t) {
   char b[PATH_MAX];
   if (proc_refuses(t)) return -1;
@@ -1984,45 +2023,57 @@ static int set_folder(const char *f, char *dst, size_t *len, char *dst_real, siz
   return 1;
 }
 
-// DevicePaths, for ca_ready's call into it.
+// DevicePaths, for made_ready's calls into it.
 static void remember(JNIEnv *env, jclass c) {
   if (ca_vm) return;
   ca_method = (*env)->GetStaticMethodID(env, c, "cacerts", "()Ljava/lang/String;");
   ca_class = ca_method ? (*env)->NewGlobalRef(env, c) : NULL;
   if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+  jmethodID zones = (*env)->GetStaticMethodID(env, c, "tzdata", "()Ljava/lang/String;");
+  if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
   JavaVM *vm = NULL;
   if (ca_class && !(*env)->GetJavaVM(env, &vm)) {
     __sync_synchronize();
     ca_vm = vm;
+    __sync_synchronize();
+    tz_method = zones;
   }
 }
 
-/** Whether the folder of certificate authorities is there; made by Java the first time, on whatever thread asks. */
-static int ca_ready(void) {
-  static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
-  static volatile int done;
-  if (done) return ca_len > 0;
+/** Whether the folder or file [method] of DevicePaths makes is there; made by Java the first time ([done]), on whatever thread asks, its path then in [dst] and [real]. */
+static int made_ready(jmethodID method, pthread_mutex_t *once, volatile int *done, char *dst, size_t *len, char *real, size_t *real_len) {
+  if (*done) return *len > 0;
   int saved = errno, attached = 0;
-  pthread_mutex_lock(&once);
+  pthread_mutex_lock(once);
   JNIEnv *env = NULL;
-  if (!done && (*ca_vm)->GetEnv(ca_vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+  if (!*done && (*ca_vm)->GetEnv(ca_vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
     attached = (*ca_vm)->AttachCurrentThreadAsDaemon(ca_vm, (void **)&env, NULL) == JNI_OK;
     if (!attached) env = NULL;
   }
-  if (!done && env && !(*env)->ExceptionCheck(env)) {
-    jstring folder = (*env)->CallStaticObjectMethodA(env, ca_class, ca_method, NULL);
+  if (!*done && env && !(*env)->ExceptionCheck(env)) {
+    jstring made = (*env)->CallStaticObjectMethodA(env, ca_class, method, NULL);
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    const char *f = folder ? (*env)->GetStringUTFChars(env, folder, NULL) : NULL;
-    if (f && !set_folder(f, ca, &ca_len, ca_real, &ca_real_len)) ca_len = 0;
-    if (f) (*env)->ReleaseStringUTFChars(env, folder, f);
-    if (folder) (*env)->DeleteLocalRef(env, folder);
+    const char *f = made ? (*env)->GetStringUTFChars(env, made, NULL) : NULL;
+    if (f && !set_folder(f, dst, len, real, real_len)) *len = 0;
+    if (f) (*env)->ReleaseStringUTFChars(env, made, f);
+    if (made) (*env)->DeleteLocalRef(env, made);
     __sync_synchronize();
-    done = 1;
+    *done = 1;
   }
   if (attached) (*ca_vm)->DetachCurrentThread(ca_vm);
-  pthread_mutex_unlock(&once);
+  pthread_mutex_unlock(once);
   errno = saved;
-  return ca_len > 0;
+  return *len > 0;
+}
+static int ca_ready(void) {
+  static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
+  static volatile int done;
+  return made_ready(ca_method, &once, &done, ca, &ca_len, ca_real, &ca_real_len);
+}
+static int tz_ready(void) {
+  static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
+  static volatile int done;
+  return made_ready(tz_method, &once, &done, tz, &tz_len, tz_real, &tz_real_len);
 }
 
 /**

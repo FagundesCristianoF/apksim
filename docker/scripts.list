@@ -4,6 +4,10 @@ accounting.py
 affected.py
 android_emulator.py
 apk_info.py
+appmap-font-OFL.txt
+appmap.html
+appmap.py
+appmap.woff2
 baseline-profile.py
 capacity.py
 compat-stubs.tsv
@@ -16,6 +20,7 @@ device-profile-args.py
 drive.py
 droidsim-engine.py
 flake-hunt.py
+gles.sh
 instance.py
 instrument.py
 journey.py

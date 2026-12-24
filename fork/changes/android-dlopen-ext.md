@@ -14,8 +14,8 @@
 - Touches:
   - Upstream files changed:
     - `native/bionic_common.c`: `open_library` (what `s_dlopen` was), `open_ext`, `loader_dlopen`, `loader_dlvsym`
-    - `native/elfloader.c`, `native/elfloader.h`: `elf_load_file`, `copy_out`, `loaded_in`, `loaded_file`, `Module.file_offset`,
-      `Module.copy`
+    - `native/elfloader.c`, `native/elfloader.h`: `elf_load_file`, `copy_out`, `loaded_file` (upstream's match by path is in it
+      too), `Module.file_offset`, `Module.copy`, which `loaded_in` and `import_scope` (upstream 1193) pass over
     - `native/bionic.c`, `native/linux/bionic_linux.c`: `__loader_dladdr`, `__loader_dl_iterate_phdr`
     - `testapks/loader-fixture/libcfixture.c`: `check_dlopen_ext`
     - `testapks/loader-fixture/onloadfixture.c`, `testapks/loader-fixture/build.sh`: `libonloadext.so`, `libonloadextuser.so`

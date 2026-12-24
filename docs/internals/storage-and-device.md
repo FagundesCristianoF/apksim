@@ -105,7 +105,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   old glibc has no `stat`; on the Mac `copyfile`, `renamex_np`, the plain `realpath` and UNIX03 `fopen` symbols that
   `bionic_lookup`'s dlsym hands an app's native code; and calls libc makes inside itself, which a preload or dyld
   interposing never sees, by wrapping their entry: `creat`, `scandir`, `glob` (matches unmapped back), `nftw`/`ftw`
-  (the callback sees device paths), `fts_open` (its root only), `inotify_add_watch` on Linux), so the JDK,
+  (the callback sees device paths), `fts_open` (its root only; native code of the app has its own, native.md), `inotify_add_watch` on Linux), so the JDK,
   Robolectric's SQLite and the app's ELF code all reach it; `realpath` of a device path answers a device path (also
   in its buffer when it fails), and so does `getcwd` inside it, so `getCanonicalPath` shows nothing of the host. A
   device path is folded lexically first (`..` included: `/storage/emulated/0/..` is `/storage/emulated`, as the
@@ -120,11 +120,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (adb's `/sdcard`, a tab's pushes, seeds) reaches it either way. Not mapped: a relative path that climbs out after a
   `chdir` into external storage, a symlink's target read back (an absolute device target is written as the host
   path, which a moved slot leaves dangling), a descriptor's path (`fcntl F_GETPATH`; `/proc/self/fd` on Linux), the entries
-  `fts_read` walks, child processes (`ProcessBuilder.directory` in external storage fails), and test runs (they keep
+  the host's `fts_read` walks, child processes (`ProcessBuilder.directory` in external storage fails), and test runs (they keep
   Robolectric's temp folders). `getExternalFilesDir(null)` is Robolectric's `.../Android/data/PKG` (a device adds
   `/files`), before and after. `apksim://slot`'s "paths:" and "fileops:" lines (mkdir, write, rename, list, copy,
   canonical and real paths, the parent and `..`, a SQLite database, delete in external storage), `scripts/slot-check.sh`
   (also with `APKSIM_DEVICE_PATHS=0`).
+- On a Mac the same library makes `tmpfile()` streams in the instance's scratch folder (the launcher passes
+  `java.io.tmpdir` as `APKSIM_TMPFILE_DIR`). Darwin's `tmpfile` blocks signals and restores the calling thread's mask
+  across all threads. Overlapping calls, as when two database queries allocate `CursorWindow`s, can leave the JVM
+  unable to handle a safepoint fault. `dp_tmpfile` unlinks a private file before returning the stream and leaves
+  signals alone. `APKSIM_DEVICE_PATHS=0` skips this too. `scripts/native-tmpfile-check.c` gives two threads different
+  masks so one call suffices to catch a process-wide restore.
 - The system's fonts, the same library (`DevicePaths.fonts`): `/system/fonts` and `/system/etc/fonts.xml` are the runtime's `fonts` folder, for reading (EROFS to a change), from the
   first native library an app loads (`ElfLoader`), so an app without one is as before. Skia's font manager in a Flutter engine reads the list and
   each file by path, and drew no text without them. Not done: other names under `/system`, but for `/system/bin/app_process64` ("/proc" below). `libcfixture.c` `deviceFiles`.
@@ -134,7 +140,17 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   JVM trusts, as for Java's TLS here, and `--network-trust`'s certificates. Made at the first call on either path, so a launch that never looks pays nothing, and kept
   in the APK's cache folder (`cacerts-1-SIZE-TIME` of the JVM's list), or in the scratch folder with `--network-trust` or where the cache cannot be written.
   On a Mac they are for reading, as a device's (EROFS to a change), so that what an app tries there does not stay for later launches.
-  `CaFolderTest`. Not done: the KeyStore type `AndroidCAStore`; in the Linux image an app can change the folder; not run on Linux.
+  `CaFolderTest`; `flutter-check.py` `https_untrusted` and `https`, against a local server with a throwaway CA. Not done: the KeyStore type `AndroidCAStore`; in the Linux image, where CI runs the two ("Flutter in CI" in scripts-docs-ci.md), an app can change the folder.
+- The time zones, the same library (`DevicePaths.tzdata`, `tz_path`): `/apex/com.android.tzdata/etc/tz/tzdata` and `/system/usr/share/zoneinfo/tzdata` are
+  the host's `/usr/share/zoneinfo` in Android's one file (the format is in bionic's `libc/tzcode/bionic.cpp`; Swift's Foundation reads the second path, Go's
+  `time` and Rust's `chrono` have it too), where native code with time zone code of its own finds a zone by its name. Without it Swift's Foundation has no
+  zone at all: `NSTimeZone._cfObject` force-unwraps what `CFTimeZoneCreateWithName` answers, so a `DateFormatter` that was given a time zone ended the app
+  with SIGILL. Made at the first call on either path and kept in the APK's cache folder (`tzdata-1-VERSION-TIME`), as the certificate authorities are, and
+  for reading only on a Mac. The zones are as the host has them: Swift's Foundation reads the 32-bit half of each, which `zic -b slim` leaves empty (macOS 27.3's are not slim).
+  The Linux image has `tzdata-legacy` for the older names (`US/Pacific`, `Asia/Calcutta`), which Ubuntu keeps apart from its other zones. Go makes its system calls itself:
+  on Linux the kernel answers them, so its `time` does not find the file there. On a Mac they come through the shim (`rawsyscalls.c`), where the first on either path
+  calls into Java from a stack of 128 KB; no Go library was tried.
+  `TimeZoneFileTest`. Not done: the folders the files are in, `tzlookup.xml`, `/data/misc/zoneinfo` (updates, which newer devices do not have).
 - `/proc`, the same library (`DevicePaths.processStarts`, "/proc" in `native/devicepaths.c`; issue 1057): the files an app reads about its own process, at
   `/proc/self/...` and `/proc/PID/...`, for the JDK's file calls (RandomAccessFile, FileReader, `File.exists`, `Files`) and native code's.
   A Mac has no /proc, so a startup-metrics library that reads its start from `/proc/self/stat` in Application.onCreate got
@@ -263,6 +279,19 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     keeps none: the file is then listed without READ_MEDIA_*, and the log says so once.
   - `MediaStoreTest` in the suite states a device's behaviour; `scripts/slot-check.sh` has the download that outlives its
     process, `adb pull` of it and a pushed file the app may not see (`apksim://slot`'s "media:" line).
+- `DeviceDocuments`: the documents provider of the device's storage, `com.android.externalstorage.documents`, over `/sdcard` with a device's ids (`primary:Documents/a.pdf`; apps
+  take them apart to get at the path, as Flutter's file_picker does). It answers the URIs of a folder or a new file that was chosen (`ActivityResults`, control-commands.md) and extends the framework's own
+  `FileSystemProvider`, as a device's does, so listing, creating (`note (1).txt`), writing, renaming, moving, deleting, types, flags and the check that a document is inside its tree are AOSP's code.
+  - `InstallState` only puts its package and filter in the PackageManager (0.2 ms of a launch or less); Robolectric makes the provider when its authority is first asked for (~9 ms), on that thread, which need not have a looper. The package does not get the
+    app's uid, though it runs in the app's process: `getNameForUid(myUid())` would name it, and an app that checks its caller that way would refuse itself (`PickerDiscoveryTest`).
+  - `ShadowSimDocumentsProvider`: Robolectric's ContentResolver calls the two older forms of `query`, which every DocumentsProvider refuses ("Pre-Android-O query format not supported"), so a provider an app ships could not be listed either. They go to the Bundle form.
+  - A file is opened for reading directly. The framework goes through MediaStore, which here answers for the app: a file `adb push` or `--sdcard-file` put there was a SecurityException.
+  - Who watches a folder is told at once of what the app does through the provider, and by Robolectric's FileObserver of what comes any other way, seconds later on a Mac; so sometimes twice.
+  - Android/data, Android/obb and Android/sandbox are not listed, and the folders Android gives no app as a whole carry FLAG_DIR_BLOCKS_OPEN_DOCUMENT_TREE. These are a device's rules, not a protection: the app reaches the same files with
+    java.io.File, and the launcher's sandbox is what holds it.
+  - Not done: grants. Any URI of the provider opens, given or not, where a device throws SecurityException, and what `takePersistableUriPermission` keeps is gone at the next launch. Also `copyDocument` (as in the framework's class), search, recent documents,
+    a volume for a folder of the Mac. A file OPEN_DOCUMENT gives is still `PickedFiles`', read-only and no document URI, also for one under /sdcard. A document made here is the app's own in MediaStore.
+  - `DocumentsTest` (the URIs written as the chooser gives them), `slot-check.sh` (a pushed file), `apksim://documents` in `ci-smoke.sh`. Checked by hand on a Mac with LocalSend (Send > Folder: two files, one in a subfolder). Not compared with a device.
 - `SysFiles`: hardware state files under `/sys` an app reads itself (a camera privacy cover's `cam_privacy_state`;
   issue 376). `--sysfs /sys/PATH=VALUE` (repeatable, `-Dapksim.sysfs.N`, warm launches too) and the `sysfs` command
   (`sysfs`, `sysfs PATH`, `sysfs PATH VALUE...`, `sysfs clear PATH|all`; chain `key CAMERA` for the app to re-read) back a path with a file in the
@@ -332,8 +361,9 @@ it; both also pass on an API 37 emulator (but for the shadow-only tests, skipped
   elements (API 31), which Robolectric answers `NameNotFoundException: unsupported` and its `PackageParser` drops. Read from the APK's
   `AndroidManifest.xml` through its own `AssetManager` when an app first asks, so a launch that never asks pays nothing; typed as
   `ParsingPackageUtils.parseMetaData` types them. As in the system's `PackageProperty`, a component's and its application's do not
-  answer for each other. Asked in the Application's constructor or before its `super.attachBaseContext`, the system context answers and the APK is
-  opened for it: Robolectric gives that context a package's Resources without the APK (`BeforeApplicationTest`). Not done: a query sees the app's own package only.
+  answer for each other. They are asked for through the `PackageManager` called, so `Application.attachBaseContext` may ask its base
+  context before `super.attachBaseContext`, as it may for `getPackageInfo` and the app's signers, which threw a NullPointerException there too; `checkPermission` still does. An APK that the context has no Resources of yet (the Application's constructor)
+  is opened for the question (`BeforeApplicationTest`). Not done: another package's: `getProperty` finds only what is installed here, and a query sees the app's own package only.
 - `getInstallSourceInfo` (`ShadowSimPackageManager`): as after `adb install`: initiated by `com.android.shell`, no installer, source OTHER; an installer given with
   `setInstallerPackageName` is named. `getInstallerPackageName` is null then, where Robolectric could throw "not installed".
 - `getApplicationIcon` (`ShadowSimPackageManager`) is the package's own icon, or the system's default one, unless a test set one. Robolectric had only what was set, and threw

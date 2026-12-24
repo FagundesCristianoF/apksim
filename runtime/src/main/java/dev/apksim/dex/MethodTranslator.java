@@ -60,8 +60,9 @@ final class MethodTranslator implements Opcodes {
   private final Hierarchy hierarchy;
   private final boolean directPeephole;
   private final java.util.function.Consumer<String> refSink;
-  /** Hears an interface the class must declare as a direct superinterface for a super call of it (see emitInvoke). */
+  /** Names another class in a call of a protected method on a sibling class's instance, which HotSpot refuses as written. */
   private ProtectedCalls protectedCalls;
+  /** Hears an interface the class must declare as a direct superinterface for a super call of it (see emitInvoke). */
   private java.util.function.Consumer<String> superInterfaceSink;
   private int[] paramAlias;
   private StoreElideVisitor storeElide;
@@ -3260,11 +3261,10 @@ final class MethodTranslator implements Opcodes {
       "drawArc(FFFFFFZ" + P, "drawArc(Landroid/graphics/RectF;FFZ" + P,
       "drawPath(Landroid/graphics/Path;" + P, "drawPaint(" + P);
 
-  /** An app's calls that see a bitmap's pixels as memory, which Android has as R, G, B, A and the Mac not: dev.apksim.BitmapPixels. */
+  /** An app's calls that copy a bitmap's pixels as memory, which Android has as R, G, B, A and the Mac not: dev.apksim.BitmapPixels. */
   private static final Set<String> PIXEL_CALLS = Set.of(
       "android/graphics/Bitmap.copyPixelsFromBuffer(Ljava/nio/Buffer;)V",
-      "android/graphics/Bitmap.copyPixelsToBuffer(Ljava/nio/Buffer;)V",
-      "android/media/Image$Plane.getBuffer()Ljava/nio/ByteBuffer;");
+      "android/graphics/Bitmap.copyPixelsToBuffer(Ljava/nio/Buffer;)V");
 
   /**
    * Framework and library classes that app code gets an apksim subclass of, wherever it creates one or extends
@@ -3355,6 +3355,24 @@ final class MethodTranslator implements Opcodes {
       Map.entry("javax/net/ssl/HttpsURLConnection.setSSLSocketFactory(Ljavax/net/ssl/SSLSocketFactory;)V",
           new String[] {"setSSLSocketFactory", "(Ljavax/net/ssl/HttpsURLConnection;Ljavax/net/ssl/SSLSocketFactory;)V"}));
 
+  /**
+   * App calls to javax.xml that Android's own XML classes answer (dev.apksim.AndroidXml): the factories of the parsers,
+   * and what makes a document for the app. Each maps owner.name+descriptor to AndroidXml's static method, which takes
+   * the receiver, if there is one, as its first argument.
+   */
+  private static final Map<String, String> XML_HOOKS = Map.ofEntries(
+      Map.entry("javax/xml/parsers/SAXParserFactory.newInstance()Ljavax/xml/parsers/SAXParserFactory;", "saxFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newDefaultInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newNSInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domNsFactory"),
+      Map.entry("javax/xml/parsers/DocumentBuilderFactory.newDefaultNSInstance()Ljavax/xml/parsers/DocumentBuilderFactory;", "domNsFactory"),
+      Map.entry("javax/xml/transform/Transformer.transform(Ljavax/xml/transform/Source;Ljavax/xml/transform/Result;)V", "transform"),
+      Map.entry("javax/xml/transform/sax/TransformerHandler.setResult(Ljavax/xml/transform/Result;)V", "setResult"),
+      Map.entry("javax/xml/xpath/XPath.evaluate(Ljava/lang/String;Lorg/xml/sax/InputSource;)Ljava/lang/String;", "evaluate"),
+      Map.entry("javax/xml/xpath/XPath.evaluate(Ljava/lang/String;Lorg/xml/sax/InputSource;Ljavax/xml/namespace/QName;)Ljava/lang/Object;", "evaluate"),
+      Map.entry("javax/xml/xpath/XPathExpression.evaluate(Lorg/xml/sax/InputSource;)Ljava/lang/String;", "evaluate"),
+      Map.entry("javax/xml/xpath/XPathExpression.evaluate(Lorg/xml/sax/InputSource;Ljavax/xml/namespace/QName;)Ljava/lang/Object;", "evaluate"));
+
   /** The class app code should instantiate, or extend, in place of [type]. */
   static String instantiated(String type) {
     return SUBSTITUTES.getOrDefault(type, type);
@@ -3380,6 +3398,16 @@ final class MethodTranslator implements Opcodes {
     if (!resolve && !LOAD_CLASS.equals(m.descriptor())) return null;
     if (opcode == INVOKEINTERFACE) return resolve ? "loadProtected" : "load";
     boolean virtual = opcode == INVOKEVIRTUAL;
+    String c = platformOwner(virtual, ownerName, m);
+    if (c == null || !CLASS_LOADERS.contains(c) && !(virtual && DELEGATE_LAST.equals(c))) return null;
+    return virtual && !resolve ? "load" : virtual || !resolve ? "loadProtected" : "loadInherited";
+  }
+
+  /**
+   * The first class above {@code ownerName}, or it, that is not the app's (the platform's, whose method the call runs
+   * unless a class of the app's overrides it), or null for a super call that runs a method of the app's.
+   */
+  private String platformOwner(boolean virtual, String ownerName, DexFile.MethodRef m) {
     String c = ownerName;
     for (int depth = 0; depth < 32; depth++) {
       Hierarchy.Shape s = shape(c, m);
@@ -3387,8 +3415,43 @@ final class MethodTranslator implements Opcodes {
       if (!virtual && s.declares() || s.superclass() == null) return null;
       c = s.superclass();
     }
-    if (!CLASS_LOADERS.contains(c) && !(virtual && DELEGATE_LAST.equals(c))) return null;
-    return virtual && !resolve ? "load" : virtual || !resolve ? "loadProtected" : "loadInherited";
+    return c;
+  }
+
+  /** ThreadPoolExecutor and the platform's subclass of it, which inherits setCorePoolSize. */
+  private static final Set<String> THREAD_POOLS = Set.of("java/util/concurrent/ThreadPoolExecutor",
+      "java/util/concurrent/ScheduledThreadPoolExecutor");
+
+  /**
+   * ThreadPoolExecutor.setCorePoolSize, on a pool or on an app's subclass of one (Picasso's), or a super call of it: a
+   * size above the pool's maximum, which ART takes and the JDK refuses, is set by {@code dev.apksim.ThreadPools}. Any
+   * other stays the app's own call. An interface's setCorePoolSize is one of these when its receiver turns out to be a
+   * pool, which ThreadPools tests. Returns whether it emitted one.
+   */
+  private boolean corePoolSize(int opcode, String ownerName, DexFile.MethodRef m, boolean itf) {
+    if (!"setCorePoolSize".equals(m.name()) || !"(I)V".equals(m.descriptor())
+        || opcode != INVOKEVIRTUAL && opcode != INVOKESPECIAL && opcode != INVOKEINTERFACE) return false;
+    if (opcode != INVOKEINTERFACE) {
+      String c = platformOwner(opcode == INVOKEVIRTUAL, ownerName, m);
+      if (c == null || !THREAD_POOLS.contains(c)) return false;
+    }
+    String pool = "(Ljava/util/concurrent/ThreadPoolExecutor;I)";
+    Label own = new Label(), done = new Label();
+    mv.visitInsn(DUP2);  // the pool and the size
+    mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ThreadPools", opcode == INVOKESPECIAL ? "superAboveMaximum" : "aboveMaximum",
+        opcode == INVOKESPECIAL ? pool + "Z" : "(Ljava/lang/Object;I)Z", false);
+    mv.visitJumpInsn(IFEQ, own);
+    if (opcode == INVOKEINTERFACE) {  // or the class does not verify, which it must once a mock library changes it
+      mv.visitInsn(SWAP);
+      mv.visitTypeInsn(CHECKCAST, "java/util/concurrent/ThreadPoolExecutor");
+      mv.visitInsn(SWAP);
+    }
+    mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/ThreadPools", "setCorePoolSize", pool + "V", false);
+    mv.visitJumpInsn(GOTO, done);
+    mv.visitLabel(own);
+    mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), itf);
+    mv.visitLabel(done);
+    return true;
   }
 
   /** Puts the receiver of a {@code loadClass} call on top of the stack, above the call's own operands. */
@@ -3400,6 +3463,24 @@ final class MethodTranslator implements Opcodes {
     } else {
       mv.visitInsn(SWAP);
       mv.visitInsn(DUP_X1);
+    }
+  }
+
+  /**
+   * Makes the receiver below the operands of a {@code loadClass} call a ClassLoader for the verifier, which knows it by an
+   * interface of the app's. It looks only once a mock library changes the class.
+   */
+  private void castReceiver(boolean resolve) {
+    if (resolve) {
+      mv.visitInsn(DUP2_X1);
+      mv.visitInsn(POP2);
+      mv.visitTypeInsn(CHECKCAST, "java/lang/ClassLoader");
+      mv.visitInsn(DUP_X2);
+      mv.visitInsn(POP);
+    } else {
+      mv.visitInsn(SWAP);
+      mv.visitTypeInsn(CHECKCAST, "java/lang/ClassLoader");
+      mv.visitInsn(SWAP);
     }
   }
 
@@ -3417,6 +3498,7 @@ final class MethodTranslator implements Opcodes {
         copyReceiver(resolve);
         mv.visitTypeInsn(INSTANCEOF, "java/lang/ClassLoader");
         mv.visitJumpInsn(IFEQ, own);
+        castReceiver(resolve);
       }
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/JniNames", byJniName, "(Ljava/lang/ClassLoader;" + m.descriptor().substring(1), false);
       mv.visitJumpInsn(GOTO, done);
@@ -3451,6 +3533,14 @@ final class MethodTranslator implements Opcodes {
       }
       if (hook != null) {
         mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/net/Net", hook[0], hook[1], false);
+        return;
+      }
+    }
+    if (opcode != INVOKESPECIAL && ownerName.startsWith("javax/xml/")) {
+      String hook = XML_HOOKS.get(ownerName + "." + m.name() + m.descriptor());
+      if (hook != null) {
+        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AndroidXml", hook,
+            opcode == INVOKESTATIC ? m.descriptor() : "(L" + ownerName + ";" + m.descriptor().substring(1), false);
         return;
       }
     }
@@ -3590,6 +3680,7 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/KeyStores", "getDefaultType", "()Ljava/lang/String;", false);
       return;
     }
+    if (corePoolSize(opcode, ownerName, m, itf)) return;
     if (opcode == INVOKEVIRTUAL && "javax/crypto/Cipher".equals(ownerName) && "init".equals(m.name())
         && ("(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V".equals(m.descriptor())
             || "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;Ljava/security/SecureRandom;)V".equals(m.descriptor()))) {

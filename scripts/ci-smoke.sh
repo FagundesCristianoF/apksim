@@ -21,7 +21,8 @@ drive() { python3 "$ROOT/scripts/drive.py" "$PORT" "$@"; }
 # SMOKE_PARTS (space-separated; default all) runs only some parts, as CI's parallel legs do: app (one instance driven
 # over the control channel, the adb device, --activity, the camera, crashes and exits), timing (what compares times or counts
 # pictures: gestures, still frames, a decoder; run it with nothing beside it), minified (the test app's R8 build, where
-# :app:assembleMinified built it), wear (the Wear Compose app on a watch, where it was built), device (network, data slot, APK
+# :app:assembleMinified built it), wear (the Wear Compose app on a watch, where it was built), flutter (the Flutter fixture,
+# where it was built), device (network, data slot, APK
 # cache, standby pool and spawn race, memory pressure), replay (replay, journeys, scenes, coverage, Baseline Profiles,
 # a skin drawn around the screen), bisect (a recording's first bad build, and screenshot tests), crawl (the walk of the test app and what is compared with it), sweep
 # (the crawler's other checks), evidence (a bug's recording to pull request evidence), serve (with its standby at --max
@@ -202,10 +203,22 @@ app_split_and_overlay() {
   fi
   grep -q "launch overlay added" "$OUT/overlay.log" || { echo "the test app added no launch overlay" >&2; exit 1; }
   grep first-frame "$OUT/overlay.log"
+  # A frame callback that posts itself again, started in Application.onCreate as performance SDKs do: the launch ran the
+  # main queue before its frames were paced, and never ended either (issue 1149).
+  MONITOR_NAME=apksim-frame-monitor-smoke-$$
+  if ! limit 300 docker run --rm --name "$MONITOR_NAME" --platform "$PLATFORM" -e APKSIM_LOGCAT=1 -v "$OUT:/work" "$IMAGE" \
+      --exit-after-first-frame --feature dev.apksim.testapp.frame_monitor app.apk > "$OUT/frame-monitor.log" 2>&1; then
+    docker rm -f "$MONITOR_NAME" >/dev/null 2>&1 || true
+    tail -20 "$OUT/frame-monitor.log"; echo "no first frame with a frame callback that posts itself again" >&2; exit 1
+  fi
+  grep -q "frame monitor started" "$OUT/frame-monitor.log" || { echo "the test app started no frame monitor" >&2; exit 1; }
+  grep first-frame "$OUT/frame-monitor.log"
 }
 app_manifest_and_late() {
   # What installing gives an app with everything in its manifest (testapks/manifest-fixture).
   APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/manifest-fixture-check.sh"
+  # A minified app's enum has its primary constructor for kotlin-reflect (testapks/kotlin-reflect-fixture; issue 1162).
+  APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/kotlin-reflect-check.sh"
   # A main thread slow to name the APK (here held on the APK cache's lock) must not leave the app without its manifest:
   # the runner built ahead read it first in 0.58.0, and the app ran with no Application or resources of its own.
   LATE_NAME=apksim-late-manifest-$$
@@ -279,8 +292,13 @@ rotary=$(drive 'open apksim://rotary' 'wait until text=No encoder present 5000' 
   'device watch' 'wait until text=Encoder ready present 5000' \
   'rotary 1 2 30' 'wait until text=Offset 256 factors 128.0/128.0 present 5000' \
   'rotary -1 2' 'wait until text=Offset 0 factors 128.0/128.0 present 5000' \
+  'rotary 1 2 700' 'wait until text=Offset 256 factors 128.0/128.0 present 5000' \
   'device phone' 'wait until text=No encoder present 5000')
-[[ $(grep -c '^wait until .* -> ok ' <<<"$rotary") == 5 ]] || { echo "Rotary input failed: $rotary" >&2; exit 1; }
+[[ $(grep -c '^wait until .* -> ok ' <<<"$rotary") == 6 ]] || { echo "Rotary input failed: $rotary" >&2; exit 1; }
+# The second of two turns 700 ms apart came that much later, less what sending the wait took.
+gap="$(sed -n 's/^wait until text=Offset 256 .* -> ok \([0-9]*\).*/\1/p' <<<"$rotary" | tail -1)"
+[[ "$(drive 'rotary 1 1000 60000')" == *'-> error: rotary: '* ]] || { echo "a rotary that takes hours was not refused" >&2; exit 1; }
+(( gap >= 400 )) || { echo "two crown turns 700 ms apart came within $gap ms: $rotary" >&2; exit 1; }
 drive 'back' 'wait 800' >/dev/null
 session_gaps
 }
@@ -455,6 +473,9 @@ drive back 'wait 800' >/dev/null  # the stack as it was for the backs below
 drive back 'wait 800' >/dev/null
 drive back 'wait 800' >/dev/null
 drive back 'wait 1000' >/dev/null
+# Runtime permissions asked for by a framework Fragment (as flutter_webrtc does) and by an activity: noticed, answered
+# once, and answered to the new instance after a recreate. Last: it ends on a restarted app.
+python3 "$ROOT/scripts/permission-request-check.py" "$PORT" || { echo "a permission request was not noticed or answered" >&2; exit 1; }
 session_gaps
 }
 
@@ -761,7 +782,68 @@ drive 'tap 515 1690' 'wait 800' 'tap-text Open doc' 'wait 500' 'pick /work/sampl
 drive 'tap-text Open doc' 'wait 500' 'pick cancel' 'wait 800' nodes \
   | grep -q 'text="doc: #2 cancelled"' \
   || { echo "ACTION_OPEN_DOCUMENT pick cancel did not clear previous selection" >&2; exit 1; }
+drive 'tap-text Open doc' 'wait 500' recreate 'wait 800' 'pick /work/sample-doc.txt' 'wait 800' nodes \
+  | grep -q 'text="doc: #1 sample-doc.txt (19 bytes) = apksim-doc-bytes-42"' \
+  || { echo "a picker's answer did not reach the activity that was recreated while it waited" >&2; exit 1; }
 rm -f "$PICK_DOC"
+# So does the answer of one of the app's own activities, recreated with the one that asked it.
+drive 'tap-text Choose trip' 'wait 1000' recreate 'wait 1000' 'tap-text Alps ski trip' 'wait 1000' nodes \
+  | grep -q 'text="trip: Alps ski trip"' \
+  || { echo "an activity's answer did not reach the one that asked, both recreated while it waited" >&2; exit 1; }
+
+# A folder (ACTION_OPEN_DOCUMENT_TREE) and a place to save a file (ACTION_CREATE_DOCUMENT) on the device's storage: by
+# `pick`, whose wrong answers leave the request waiting, and by hand in the chooser, which moves to a recreated activity.
+documents() {  # documents WANTED WHAT COMMAND...: in the commands' answers, or on the screen within 10 s
+  local want="$1" what="$2" out until=$((SECONDS + 10)); shift 2
+  out="$(drive "$@" nodes)"
+  while ! grep -Fq "$want" <<<"$out"; do
+    (( SECONDS < until )) || { echo "documents: $what: no $want in" >&2; echo "$out" >&2; exit 1; }
+    sleep 0.3
+    out+=$'\n'"$(drive nodes)"
+  done
+}
+documents 'text="folder: none"' "the screen" 'open apksim://documents' 'wait until textContains=saved: none present 10000'
+documents 'pick /tmp/a -> error: /tmp/a is not on the device' "a folder that is not the device's" 'tap-text Pick a folder' 'wait 500' 'pick /tmp/a'
+documents 'pick /sdcard/Download -> error: Android gives no app /sdcard/Download as a whole' "a folder no app gets" 'pick /sdcard/Download'
+documents 'text="Choose a folder"' "the chooser after the refused answers" 'wait 300'
+documents 'text="folder: #1 primary:My Trips has [], note hi"' "a folder with a space in its name" 'pick /sdcard/My Trips'
+documents 'text="folder: #2 primary:My Trips has [note.txt 2], note hi"' "the same folder by its other name" \
+  'tap-text Pick a folder' 'wait 500' 'pick /storage/emulated/0/My Trips'
+documents 'text="folder: #3 cancelled"' "a cancelled folder" 'tap-text Pick a folder' 'wait 500' 'pick cancel'
+documents 'text="saved: #1 primary:Download/trip report.txt = 7 bytes"' "a file under the suggested name" \
+  'tap-text Export report' 'wait 500' pick
+documents 'text="saved: #2 primary:My Trips/new/a b.txt = 7 bytes"' "a file under a name of its own" \
+  'tap-text Export report' 'wait 500' 'pick /sdcard/My Trips/new/a b.txt'
+documents 'text="Replace trip report.txt?"' "the chooser about a name that is taken" 'tap-text Export report' 'wait 500' 'tap-text Save'
+documents 'text="saved: #3 primary:Download/trip report.txt = 7 bytes"' "a file replaced in the chooser" 'tap-text Replace'
+documents 'text="/sdcard/My Trips"' "the chooser in the folder the app names" 'tap-text Pick a folder'
+documents 'text="/sdcard"' "the folder above it" 'tap-text ..'
+documents 'text="/sdcard/My Trips"' "a folder opened in the chooser, after a recreate" 'tap-text My Trips' 'wait 500' recreate
+documents 'text="folder: #4 primary:My Trips has [new/, note (1).txt 2, note.txt 2], note hi"' "the chooser after a recreate" \
+  'tap-text Use this folder'
+documents 'text="saved: #4 cancelled"' "Back in the chooser" 'tap-text Export report' 'wait 500' back
+documents 'text="/sdcard/My Trips/Made here"' "a folder made in the chooser" \
+  'tap-text Pick a folder' 'wait 500' 'tap-text New folder' 'wait 500' 'type Made here' 'wait 300' 'tap-text CREATE'
+documents 'text="folder: #5 primary:My Trips/Made here has [], note hi"' "the folder made there" 'tap-text Use this folder'
+# Sharing started for a result (a library's way) goes where plain sharing goes, and is answered as a chooser answers: twice
+# in a row, with nothing to share, and off the main thread while others share without a result (Host.nextStart), each once.
+documents 'text="shared: #1 result 0"' "a report shared for a result" 'tap-text Share report'
+documents 'text="shared: #2 result 0"' "the report shared again" 'tap-text Share report'
+documents 'text="shared: #3 result 0"' "a chooser with nothing to share" 'tap-text Share nothing'
+documents 'text="shared: #4 result 0"' "the report shared after it" 'tap-text Share report'
+documents 'text="from a thread: 50 of 50"' "shares for a result off the main thread" 'tap-text Share from a thread'
+shares() { docker logs "$NAME" 2>&1 | grep -cF "[apksim] shared: $1" || true; }
+shared="$(shares 'trip report words') $(shares 'from a thread') $(shares plain)"
+[[ "$shared" == "3 50 150" ]] || { echo "documents: 3, 50 and 150 shares, of which $shared reached the share menu" >&2; exit 1; }
+documents 'text="folder: none"' "the screen restarted with a chooser open" \
+  'tap-text Pick a folder' 'wait 500' 'restart apksim://documents' 'wait until textContains=saved: none present 10000'
+documents 'text="folder: #1 primary:My Trips has [Made here/, new/, note (1).txt 2, note (2).txt 2, note.txt 2], note hi"' "the next request" \
+  'tap-text Pick a folder' 'wait 500' 'pick /sdcard/My Trips'
+# (That restart left the screen alone in the task, where the last `back` would end the app.)
+drive restart 'wait 2000' >/dev/null
+documents 'text="folder: none"' "the screen over the first one" 'open apksim://documents' 'wait until textContains=saved: none present 10000'
+documents 'pick cancel -> no picker is waiting' "a chooser whose activity is gone" 'tap-text Export report' 'wait 500' process-death 'wait 1000' 'pick cancel'
+drive back 'wait 1000' >/dev/null
 
 session_gaps
 }
@@ -776,6 +858,12 @@ if [[ -n "$UISERVER" ]]; then
 fi
 python3 "$ROOT/scripts/perfetto-check.py" --port "$PORT" --adb-port "$ADB_PORT" --traces /work "$OUT"
 session_gaps
+# `adb install -r` of another build restarts the instance with it (issue 1143). After the gaps: the new process has
+# counted none.
+if [[ -n "$UISERVER" ]]; then
+  python3 "$ROOT/scripts/adb-check.py" --update "$APK" "$UISERVER" "localhost:$ADB_PORT"
+  adb disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
+fi
 }
 
 app_aux_containers() {
@@ -858,7 +946,8 @@ echo "Camera: $analysed, $previews"
 [[ -n "$analysed" && "$previews" =~ previews\ [1-9] ]] || { echo "CameraX got no frames from --camera fake" >&2; exit 1; }
 
 # H.264 over WebRTC (scripts/webrtc-check.py): an app with libwebrtc (the test app project's webrtc module) receives a
-# stream from a peer connection of its own, decoded by libavcodec behind DefaultVideoDecoderFactory, and its pixels are right.
+# stream from a peer connection of its own, decoded by libavcodec behind DefaultVideoDecoderFactory, and its pixels are right;
+# so are frames with a rotation, mirrored or cut to the view, in a SurfaceViewRenderer and an app's own EglRenderers.
 WEBRTC_APK="$(dirname "$APK")/../../../../../webrtc/build/outputs/apk/debug/webrtc-debug.apk"
 if [[ -f "$WEBRTC_APK" ]]; then
   RTC_PORT=7410 RTC_NAME=$NAME-webrtc
@@ -910,6 +999,11 @@ crash_run crash-library.log --activity .CrashActivity --skip-library loaderfixtu
 echo "Crash over a library that did not load: exit $code, $(grep '^\[apksim\] exit ' "$OUT/crash-library.log" || true)"
 [[ "$code" == 10 ]] && grep -q '^\[apksim\] exit 10: .*); earlier, lib/.*/libloaderfixture.so is skipped (--skip-library)$' "$OUT/crash-library.log" \
   || { echo "the exit line does not say why the library did not load" >&2; tail -40 "$OUT/crash-library.log" >&2; exit 1; }
+# With the heap full while the handler runs: a class it needs may not load, and the process ends all the same. That takes
+# up to 20 s, a collection at each step.
+crash_run crash-memory.log --activity .CrashActivity --timeout 120 --jvm -Xmx256m --jvm -Ddev.apksim.testapp.crash_kind=memory
+echo "Crash with the heap full: exit $code"
+[[ "$code" == 10 ]] || { echo "a crash with the heap full did not end the app" >&2; tail -40 "$OUT/crash-memory.log" >&2; exit 1; }
 # Every way the app ends itself says so in one `[apksim] exit N: ...` line (issue 116: a process ended with status 0
 # and nothing in the log). The test app's ExitActivity: finishAffinity() on the only activity names the call and
 # exits 0; finish() then a start 200 ms later from a posted message lands, as a device's process lingers (that
@@ -1013,10 +1107,19 @@ if part wear; then
 wear="$ROOT/testapks/wearapp/build/outputs/apk/debug/wearapp-debug.apk"
 if [[ -f "$wear" || "${SMOKE_WEAR:-}" == required ]]; then  # CI: a lost artifact path must not pass as "skipped"
   "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear" "$IMAGE"
+  WEAR_BUTTONS=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-buttons" "$IMAGE"
   if [[ -f "$ROOT/runtime/src/main/java/com/google/wear/services/ambient/AmbientManager.java" ]]; then
     WEAR_MODERN=1 "$ROOT/scripts/wear-check.sh" "$wear" "$OUT/wear-modern" "$IMAGE"
   fi
   "$ROOT/scripts/health-services-check.sh" "$wear" "$OUT/health-services" "$IMAGE"
+  # CI's minified job puts the tile host beside the fixture; in a checkout it is where build-tile-host.sh left it.
+  tiles="$ROOT/testapks/wearapp/build/outputs/apk/wear-tile-host.apk"
+  [[ -f "$tiles" ]] || tiles="$ROOT/work/runtime/wear-tile-host.apk"
+  if [[ -f "$tiles" || "${SMOKE_WEAR:-}" == required ]]; then
+    WEAR_TILE_HOST="$tiles" "$ROOT/scripts/wear-tile-check.sh" "$wear" "$OUT/wear-tile" "$IMAGE"
+  else
+    echo "wear-tile-check: skipped (no $tiles: scripts/build-tile-host.sh builds it)"
+  fi
 else
   echo "wear-check: skipped (no $wear: ../composeapp/gradlew assembleDebug in testapks/wearapp builds it)"
 fi
@@ -1209,7 +1312,7 @@ EOF
   snapshot() {
     local result=0 log pass="$1"
     shift
-    docker run --rm --platform "$PLATFORM" -v "$SNAP:/work" --entrypoint snapshot.py "$IMAGE" "$@" --out "$pass" --apk app.apk --goldens goldens || result=$?
+    docker run --rm --platform "$PLATFORM" -v "$SNAP:/work" --entrypoint snapshot.py "$IMAGE" "$@" --out "$pass" --apk app.apk --goldens "${GOLDENS:-goldens}" || result=$?
     # Both workflows collect OUT/*.log. Keep the instance logs even when snapshot.py failed (#952).
     for log in "$SNAP/$pass/logs/"*.log; do
       [[ -f "$log" ]] && cp "$log" "$OUT/snapshot-$pass-${log##*/}"
@@ -1234,6 +1337,18 @@ assert rest and all(r["status"] == "match" for r in rest), \
     f"every other capture should match: {[(r['screen'], r['combo'], r['status']) for r in rest if r['status'] != 'match']}"
 print(f"changed screen caught: all {len(home)} home captures differ, all {len(rest)} others match")
 EOF
+  # A round watch's captures: clipped to the circle, or the whole frame for a screen with "raw": true.
+  python3 - "$SNAP/ci.json" "$SNAP/watch.json" <<'EOF'
+import json, sys
+spec = json.load(open(sys.argv[1]))
+home = next(s for s in spec["screens"] if s["name"] == "home")
+spec.update(matrix={"device": ["watch"]}, exclude=[], goldens="watch-goldens",
+            screens=[{**home, "name": "round"}, {**home, "name": "raw", "raw": True}])
+json.dump(spec, open(sys.argv[2], "w"), indent=1)
+EOF
+  GOLDENS=watch-goldens snapshot watch watch.json --update \
+    > "$SNAP/watch.log" 2>&1 || { cat "$SNAP/watch.log"; exit 1; }
+  python3 "$ROOT/scripts/watch-round-check.py" "$SNAP"/watch-goldens/round/*.png "$SNAP"/watch-goldens/raw/*.png
   # The pull request report (scripts/visual-diff.py, docs/visual-diff.md) on both runs: the unchanged rerun reports nothing
   # and passes a threshold of 0; the deliberate change reports exactly the home captures and fails it.
   python3 "$ROOT/scripts/visual-diff.py" report "$SNAP/rerun" --out "$SNAP/vd-same" --fail-threshold 0 > "$SNAP/vd-same.log" \
@@ -1431,4 +1546,30 @@ python3 "$ROOT/scripts/share-check.py" "http://127.0.0.1:$SHARE_PORT" --token "$
   --viewers 40 --seconds 6 --server-max 44 | tee "$OUT/share-check.log"
 )
 fi  # share
+
+if part flutter; then
+# Flutter apps with the APK's own engine, drawn by Mesa (testapks/flutter-fixture, an app of its own): the cases of
+# flutter-check.py, one after another in each of two containers side by side, as each mostly waits for its app. What
+# FLUTTER_SECOND does not name runs in the first, so a new case runs without a word here. Last, as a part that fails ends
+# the script: the arm64 `crawl` leg has others beside it.
+FLUTTER_SECOND=text,text_editing,text_recorded,text_replayed,text_pasted,semantics,semantics_screenreader,images,fonts,glyphs,shader,https_untrusted,https,shader_cache
+flutter_cases() {  # flutter_cases LANE CASE_OPTION...
+  local name="$NAME-flutter-$1" out="$OUT/flutter-$1"
+  mkdir -p "$out"
+  trap "docker rm -f $name >/dev/null 2>&1 || true" EXIT  # (the name now: it is gone with the function)
+  docker run --rm --init --name "$name" --platform "$PLATFORM" -v "$ROOT:/repo:ro" -v "$out:/work" --entrypoint python3 "$IMAGE" \
+    /repo/scripts/flutter-check.py "/repo/${FLUTTER_APK#"$ROOT/"}" --launcher /opt/apksim/apksim --out /work "${@:2}"
+}
+flutter_first() { flutter_cases first --skip "$FLUTTER_SECOND"; }
+flutter_second() { flutter_cases second --only "$FLUTTER_SECOND,engine_log"; }  # (engine_log reads its own run's logs)
+case "$PLATFORM" in */arm64) abi=arm64-v8a ;; *) abi=x86_64 ;; esac
+FLUTTER_APK="$ROOT/work/flutter-fixture/flutter-fixture-$abi-release.apk"
+if [[ -f "$FLUTTER_APK" ]]; then
+  run_lanes "flutter-first::flutter_first" "flutter-second::flutter_second"
+elif [[ "${SMOKE_FLUTTER:-}" == required ]]; then  # CI: a lost artifact path must not pass as "skipped"
+  echo "no $FLUTTER_APK: ci.yml's flutter-apk job builds it (scripts/ci-flutter-apk.sh)" >&2; exit 1
+else
+  echo "flutter-check: skipped (no $FLUTTER_APK: testapks/flutter-fixture/build.sh release builds it)"
+fi
+fi  # flutter
 echo "smoke test passed (parts: ${SMOKE_PARTS:-all})"

@@ -1,4 +1,4 @@
-<!-- An app whose screen is a WebView (scripts/webview-check.sh). -->
+<!-- An app whose screen is a WebView (scripts/webview-engine-check.sh). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.webview">
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="27"/>
   <uses-permission android:name="android.permission.INTERNET"/>

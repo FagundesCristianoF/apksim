@@ -10,7 +10,7 @@
 
 apksim is an open-source Android simulator (Apache 2.0). It runs unmodified APKs in one process, with no emulator, VM or install step. On a warm launch, your app appears in a resizable Mac window in ~0.2–0.5 s and renders at up to 120 fps. Drive it by hand, from scripts or with `adb`. Run Compose, Espresso and UiAutomator suites on macOS or headless in Docker on Linux (x86_64 and arm64, no KVM).
 
-[Try the playground](https://apksim.dev/latest/site-assets/playground/) · [Quick start](#quick-start) · [Features](#features) · [App compatibility](https://apksim.dev/compatibility/) · [Roadmap](docs/public-roadmap.md) · [Claim a task](https://apksim.dev/contribute/) · [Benchmarks](#benchmarks) · [Limitations](#limitations) · [Full documentation](https://apksim.dev/latest/)
+[Try the playground](https://apksim.dev/latest/site-assets/playground/) · [Quick start](#quick-start) · [Features](#features) · [App compatibility](https://apksim.dev/compatibility/) · [Roadmap](https://apksim.dev/roadmap/) · [Claim a task](https://apksim.dev/contribute/) · [Benchmarks](#benchmarks) · [Limitations](#limitations) · [Full documentation](https://apksim.dev/latest/)
 
 ## Quick start
 
@@ -26,7 +26,7 @@ brew install aglose/apksim/apksim
 apksim app-debug.apk
 ```
 
-On a Mac, click the **stack icon** in the menu bar to see running simulators. Only the simulator hosting the menu shows a live preview by default. Set `APKSIM_CANVAS_PREVIEW=1` on a launch to let it share its preview with the menu host. Choose **Show** to open a simulator or **Hide** (⌘W in its window) to put it back while it keeps running. New instances wait there without taking keyboard focus. Each row names the launcher and APK. Use `APKSIM_OWNER="checkout tests" apksim app-debug.apk` to label a run or `apksim --window front app-debug.apk` to open a standalone window immediately.
+On a Mac, click the **stack icon** in the menu bar to see running simulators. Only the simulator hosting the menu shows a live preview by default. Set `APKSIM_CANVAS_PREVIEW=1` on a launch to let it share its preview with the menu host. Choose **Show** to open a simulator or **Hide** (⌘W in its window) to put it back while it keeps running. **Close** quits it. New instances wait there without taking keyboard focus. Each row names the APK and the coding agent, model and session that launched it. Use `APKSIM_OWNER="checkout tests" apksim app-debug.apk` to label a run or `apksim --window front app-debug.apk` to open a standalone window immediately.
 
 To check an APK before launching it, run `apksim compat app-debug.apk` (requires Python 3). Add `--json` for per-library results and missing imports.
 
@@ -153,7 +153,7 @@ Read [system design](https://apksim.dev/latest/system-design/) and [how it was b
 
 Use a real device for release verification. Check the [compatibility guide](https://apksim.dev/latest/limitations/) before relying on device-specific behavior.
 
-- All apps run on Android 17. Play Services are absent (native Google sign-in works only [for your own project](docs/google-sign-in.md)), and apksim simulates the camera and sensors. Flutter release builds run on Apple Silicon Macs that have the Android SDK's emulator (its GLES library draws them), as an early version; not in the Linux image.
+- All apps run on Android 17. Play Services are absent (native Google sign-in works only [for your own project](docs/google-sign-in.md)), and apksim simulates the camera and sensors. Flutter apps run on Apple Silicon Macs as an early version, once `apksim gles install` has fetched the OpenGL ES library they draw with (or with the Android SDK's emulator installed) and in the Linux image.
 - Each app has [one process](https://apksim.dev/latest/limitations/#one-process-per-app). Activities, services and receivers share statics and native libraries even when declared with `android:process`. Providers declared in a separate process are skipped.
 - Native libraries must match the host ABI. On Apple Silicon, use `arm64-v8a` and generally 16 KB page alignment.
 - Split APKs can run from a `.apks`, `.xapk` or `.apkm` archive or a folder of APKs. Isolated splits and on-demand delivery are unsupported.

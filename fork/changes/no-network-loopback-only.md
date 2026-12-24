@@ -15,6 +15,8 @@
     beam agent opened (`apksim beam config allow-loopback`); an APK from a URL on loopback is downloaded by the JVM.
   - `InetAddress.getLocalHost()` is loopback.
   - Without `libloopback.dylib` the launch stops with status 2 and says why.
+  - Upstream's WebKit (`-Dapksim.webview=webkit`, or an `--instrument` run) is not started there: the sandbox holds its
+    `nsurlsessiond` lookup too, so it cannot run, and the view says why. With `--no-sandbox` beside it, it does.
   - All of that for a cold launch, a standby, a standby that a running instance starts, and a `java` that is a link. A
     beamed instance is held as much, and gets no loopback from this.
 - Touches:

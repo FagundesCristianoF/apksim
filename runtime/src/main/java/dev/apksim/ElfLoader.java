@@ -151,6 +151,7 @@ final class ElfLoader {
       nativeSetOffline(dev.apksim.net.Net.offline());
       dev.apksim.net.Net.onOfflineChange(ElfLoader::nativeSetOffline);
     }
+    AdbLog.nativeLog();
     libDir = dir;
     return dir;
   }
@@ -291,7 +292,8 @@ final class ElfLoader {
    * For the exit line after a crash with {@code t}: why the library it names did not load, or null when it names none, or
    * says so itself. A loader helper (ReLinker, SoLoader) catches the UnsatisfiedLinkError with the reason and
    * throws its own exception later, which guesses at another: Flutter's "Could not find 'libflutter.so'. Looked for:
-   * [armeabi-v7a]" stood last in the log of an app that only lacked a GLES library.
+   * [armeabi-v7a]" stood last in the log of an app that only lacked a GLES library. For that one the reason is said again
+   * whatever {@code t} says, as it is what to do about it.
    */
   static String refusal(Throwable t) {
     String[] last = refused;
@@ -302,7 +304,7 @@ final class ElfLoader {
     for (Throwable x = t; x != null && depth++ < 20; x = x.getCause()) {
       String m = x.getMessage();
       if (m == null) continue;
-      if (m.contains(why)) return null;
+      if (m.contains(why) && !why.contains(GLES)) return null;
       about |= m.contains(name);
     }
     return !about ? null : why.contains(name) ? why : name + ": " + why;
@@ -329,6 +331,15 @@ final class ElfLoader {
     if (now.equals(told)) return;
     nativeSetDevice(is.keySet().toArray(new String[0]), is.values().toArray(new String[0]), cpus, memory, kernel);
     told = now;
+  }
+
+  /** native/elfloader.c's words where a library needs the OpenGL ES library that this Mac lacks or cannot load. */
+  private static final String GLES = " draws with OpenGL ES";
+
+  /** Whether the crash with {@code t} is an app's that found no OpenGL ES library: what is missing is on this Mac, not in apksim. */
+  static boolean lacksGles(Throwable t) {
+    String why = refusal(t);
+    return why != null && why.contains(GLES);
   }
 
   private static String id(ClassLoader l) {
@@ -526,13 +537,19 @@ final class ElfLoader {
   /** Space 0 marks the app's own libraries. */
   private static native long nativeLoad(String path, String searchDir, long space);
 
-  /** Runs JNI_OnLoad once for this library, resolving classes in {@code loader}. */
+  /** Runs JNI_OnLoad (the library's, else the first among those it needs) once for this library, resolving classes in {@code loader}. */
   private static native void nativeOnLoad(long handle, ClassLoader loader);
 
   /** This library and its transitive DT_NEEDED dependencies, breadth first. */
   private static native long[] nativeLocalGroup(long handle);
 
   private static native void nativeSetOffline(boolean offline);
+
+  /** The lines native code logged since the last call (AdbLog.nativeLines reads them), or null. */
+  static native byte[] nativeTakeLog();
+
+  /** Returns once native code has logged a line nobody took. */
+  static native void nativeAwaitLog();
 
   private static native void nativeSetScratch(String folder);
 

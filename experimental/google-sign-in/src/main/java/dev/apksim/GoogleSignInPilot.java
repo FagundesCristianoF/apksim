@@ -269,7 +269,7 @@ public final class GoogleSignInPilot extends SignInProvider {
         }
         case "url" -> {
           String url = flow.url();
-          return url == null ? "error: no sign-in waits for a browser" : url;
+          return url == null ? Answers.failed("error: no sign-in waits for a browser") : url;
         }
         case "add" -> {
           return flow.choose(null);
@@ -284,10 +284,10 @@ public final class GoogleSignInPilot extends SignInProvider {
       return flow.choose(a[2]);
     } else if (a.length == 3 && what.equals("remove")) {
       Account x = flow.accounts().byEmail(a[2]);
-      if (x == null) return "error: no such account here";
+      if (x == null) return Answers.failed("error: no such account here");
       flow.forget(x);
       return "ok";
     }
-    return "error: usage: google-account status | list | url | pick EMAIL | add | cancel | remove EMAIL";
+    return Answers.failed("error: usage: google-account status | list | url | pick EMAIL | add | cancel | remove EMAIL");
   }
 }

@@ -150,6 +150,8 @@ Activity Result APIs) comes back to the requester, and RESULT_CANCELED when the 
 activity that is not exported is refused (by the app that has it too, whatever the sender says): a request is answered
 RESULT_CANCELED, where a device would throw SecurityException. Only the app a request went to can answer it.
 A request to pick a file or a photo opens another app that has a filter for it; the Mac's file panel is for one nothing else answers.
+A folder or a place to save a file is chosen in a dialog over the app that asks, on that app's own /sdcard.
+The URI of a file saved there means the same path on another app's own /sdcard, when that app is given it.
 Leaving the other app, or switching through a third app, while a request is still pending does not deliver a result:
 the request stays open until that app answers or ends. The requester then gets exactly one callback, and another
 switch does not deliver it again. `scripts/crossapp-check.py` checks this on the headless protocol path (it stands in
@@ -210,9 +212,9 @@ check (`scripts/multiapp-check.sh`).
 A ParcelFileDescriptor crosses too, as an argument or a return value (an AIDL method that opens a file for its
 caller): the other app gets a working descriptor for the same file, in the same mode, at the same offset, and a
 descriptor returned with PARCELABLE_WRITE_RETURN_VALUE is closed in the app that returned it, as on a device.
-`RemoteFds` marks the Parcel item Robolectric's ParcelFileDescriptor writes (a number only its own app can turn back
+`RemoteFds` marks the Parcel item a ParcelFileDescriptor writes (a number only its own app can turn back
 into a file) with the file's path, mode and offset, and the other app opens the file again by path. That works because
-every app's sandbox may read the other apps' files, and Robolectric's pipes are files. Unlike a device, the two
+every app's sandbox may read the other apps' files, and beside other apps the pipes of `ParcelFileDescriptor.createPipe` are files. Unlike a device, the two
 descriptors' offsets move apart after the hand-over, and a file deleted while open cannot cross (the call fails).
 
 Each side of a binder connection says who it is when it connects (its uid, pid and package), so a call runs in the
@@ -224,7 +226,7 @@ BIND_AUTO_CREATE waits there for the service to be created, as on a device; the 
 
 Not done yet: a bare file descriptor in a Parcel (`Parcel.writeFileDescriptor`; Robolectric's Parcel holds one as its
 number, so the other app is told of none: `readFileDescriptor` is null) and a ParcelFileDescriptor made from one
-(`fromFd`, `adoptFd`, `dup(FileDescriptor)`), which the other app gets but cannot read, and a service's binders released when no other app holds them (an
+(`fromFd`, `adoptFd`, `dup(FileDescriptor)`) or a pipe made before the app had others beside it, which the other app gets but cannot read, and a service's binders released when no other app holds them (an
 app keeps each binder it handed out until it ends).
 
 ### Broadcasts across apps
@@ -297,7 +299,7 @@ Each phase is a set of pull requests that ships on its own and ends with a check
    `<queries>`), an intent for another app goes to the system (`Host.updateActivityStack`, `SystemLink`), and results
    come back (`ActivityResults`). Check: the peer fixture answers `startActivityForResult` from the test app
    (`scripts/crossapp-check.py` in CI, `scripts/multiapp-check.sh` with the shell on a Mac). `adb install` into the
-   system's registry is not done: each instance still takes only instrumentation APKs (`Packages`).
+   system's registry is not done: each instance takes only its own app's builds and instrumentation APKs (`Packages`).
 4. **Binder transport (done).** Cross-app `bindService` through generic binder proxies over loopback sockets
    between the processes, binder threads, `linkToDeath` (done: "Services across apps" above; `scripts/crossapp-check.py`
    binds the peer fixture's AIDL service, calls it with a callback and a one-way call, times 10,000 calls and ends the

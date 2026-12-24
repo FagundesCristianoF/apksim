@@ -22,10 +22,10 @@ apksim but the image. Pin a version: a new release can change how apps translate
 
 ```bash
 # A whole androidTest suite in one container, JUnit XML beside the APKs (one process per test, 4 at a time)
-docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.103.0 \
+docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.104.0 \
   app-debug.apk app-debug-androidTest.apk --isolate -j 4 --xml junit.xml
 # A library's device-test APK (KMP androidDeviceTest) instruments itself: pass it as both
-docker run --rm -v "$PWD/out:/work" ghcr.io/aglose/apksim:0.103.0 --instrument lib-androidTest.apk lib-androidTest.apk
+docker run --rm -v "$PWD/out:/work" ghcr.io/aglose/apksim:0.104.0 --instrument lib-androidTest.apk lib-androidTest.apk
 ```
 
 A GitHub Actions job (on `ubuntu-24.04`, after the Gradle build of the APKs):
@@ -34,7 +34,7 @@ A GitHub Actions job (on `ubuntu-24.04`, after the Gradle build of the APKs):
       - name: Device tests on apksim
         run: |
           mkdir -p out && cp app/build/outputs/apk/debug/*.apk app/build/outputs/apk/androidTest/debug/*.apk out/
-          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.103.0 \
+          docker run --rm -v "$PWD/out:/work" --entrypoint instrument.py ghcr.io/aglose/apksim:0.104.0 \
             app-debug.apk app-debug-androidTest.apk --xml junit.xml
       - uses: actions/upload-artifact@v4
         if: always()
@@ -131,6 +131,7 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 | MediaCodec video | VideoToolbox: H.264, HEVC | libavcodec, software, one thread per codec: H.264; HEVC only in an image built with it (see "Video" below) |
 | MediaCodec audio (AAC, MP3, Opus), AudioTrack | AudioToolbox, CoreAudio | Decoders: libavcodec's AAC (LC; HE-AAC untested) and MP3, and libopus, software; libavcodec's AAC encoder (`libsimaudio.so`, see "Audio" below). AudioTrack: a virtual clock (`VirtualOut`) that times writes and feeds serve's sound tap, nothing played |
 | GLES (test runs, offscreen) | ANGLE on Metal | Mesa llvmpipe (software), EGL's surfaceless platform (`EGL_PLATFORM=surfaceless`): pbuffers; a window surface is a pbuffer of its size, read back for its view, as on the Mac |
+| Native code's own GLES (Flutter apps, games) | ANGLE on Metal, 4 samples where asked for | The same Mesa, on the CPU, one sample: curves have jagged edges. On by default, `--gles off` turns it off. Its compiled shaders are kept in `cache/shaders` of apksim's folder |
 | App native code | `lib/arm64-v8a` | `lib/x86_64` on amd64, `lib/arm64-v8a` on arm64 (most APKs ship both); 4 KB-aligned libraries load too |
 | Sandbox | `sandbox-exec` | The container |
 | Warm launches (standby) | On by default | `apksim serve`: on by default (`--warm-standby 0` off). Other launches: opt-in, `APKSIM_STANDBY=1` (see "Warm launches" below) |
@@ -138,8 +139,8 @@ itself needs nothing for it: the APK and the data go from the server to the visi
 
 Native libraries go through `native/elfloader.c` (shared with macOS, `#ifdef`s for x86_64 relocations and
 TLS), `native/linux/bionic_linux.c` (bionic→glibc: only what differs, since both use the Linux kernel ABI and
-the same calling convention), `native/bionic_common.c`, `native/bionic_signals.c`, `native/bionic_libc.c` and `native/bionic_wchar.c` (shared with
-macOS: `dlopen`, signals, stubs of missing imports, functions with other numbers or structs, UTF-8 and locales) and `native/linux/jnibridge_linux.c` (no varargs translation needed). A function none of
+the same calling convention), `native/bionic_common.c`, `native/bionic_signals.c`, `native/bionic_libc.c`, `native/bionic_fts.c` and `native/bionic_wchar.c` (shared with
+macOS: `dlopen`, signals, stubs of missing imports, functions with other numbers or structs, `<fts.h>`, UTF-8 and locales) and `native/linux/jnibridge_linux.c` (no varargs translation needed). A function none of
 them has is taken from glibc only if `scripts/native-census.tsv` says it behaves as Android's; any other is a missing
 import (`docs/internals/native.md` "The native census"). On arm64, Android
 code reads its stack-protector guard at `[TPIDR_EL0 + 0x28]`, which on Linux is glibc's thread pointer: the loader
@@ -206,7 +207,8 @@ ExoPlayer plays the Settings tab's HEVC clip to its end.
 
 WebRTC: an app's libwebrtc (`org.webrtc`) is offered H.264 as on the Mac, decoded by the same libavcodec, so a live
 camera stream from a WHEP server (go2rtc and the like) shows. `scripts/webrtc-check.py` (`ci-smoke.sh`) receives one
-over a peer connection and checks the picture's colours and that it moves. Of a stream with B-frames libwebrtc drops
+over a peer connection and checks the picture's colours and that it moves, and that libwebrtc's renderers show a frame's
+rotation and mirroring (`SurfaceViewRenderer` too). Of a stream with B-frames libwebrtc drops
 most pictures, as it wants them in capture order.
 
 Limits: a stream whose decoder holds back more than five pictures loses the ones past that at its very end (the Mac
@@ -303,15 +305,16 @@ An `--jvm -Xmx` of 32 GB or more still turns the cache off (31 GB keeps it).
 skips the build and the tests, and a newer push to a pull request cancels its older run): it fetches the libraries (`gradle deps`),
 compiles the runtime with JDK 24 (`scripts/build.sh` takes `JAVA_HOME` on Linux), builds the test app and the image
 (`scripts/docker-build.sh`) in its `build` job, then runs `quick-checks` (`scripts/run-quick-checks.py`) and nine
-`linux` legs side by side (`app`, `timing`, `serve`, `replay`, `crawl`, `sweep`, `suites`, `options`, `tools`), and `linux-minified` for the R8 build. `scripts/ci-leg.sh LEG` runs one: parts
-of `scripts/ci-smoke.sh` (`SMOKE_PARTS`: `app`, `minified`, `timing`, `device`, `replay`, `bisect`, `crawl`, `sweep`, `evidence`, `serve`, `share`) and of
+`linux` legs side by side (`app`, `timing`, `serve`, `replay`, `crawl`, `sweep`, `suites`, `options`, `tools`), `linux-minified` for the R8 build, and `linux-flutter` for a Flutter app, when a change can reach one. `scripts/ci-leg.sh LEG` runs one: parts
+of `scripts/ci-smoke.sh` (`SMOKE_PARTS`: `app`, `minified`, `timing`, `device`, `replay`, `bisect`, `crawl`, `sweep`, `evidence`, `serve`, `share`, `flutter`) and of
 `scripts/ci-tests.sh` (the test app's androidTest suite). The smoke test checks the first
 frame, then over the control channel switches to Trips, renames a trip (a SQLite write) and checks the list shows the
 new name, and goes on from there. Screenshots and logs are uploaded as each leg's `smoke-LEG` artifact. `build-arm64`
 and four `linux-arm64` legs (`app`, `serve-tests`, `device-replay`, `crawl`, rolled up as `linux-smoke-arm64`) run every
-smoke part with the arm64 image on `ubuntu-24.04-arm`, without the adb device check (adb is x86_64-only on Linux), plus the
+smoke part with the arm64 image on `ubuntu-24.04-arm` (`flutter` where a change can reach it), without the adb device check (adb is x86_64-only on Linux), plus the
 test app's suite; its APKs come from `build`, since Google's Android build tools are x86_64-only on Linux too. Run the
-same test locally (all parts unless `SMOKE_PARTS` names some, e.g. `SMOKE_PARTS="app serve"`):
+same test locally (all parts unless `SMOKE_PARTS` names some, e.g. `SMOKE_PARTS="app serve"`). `flutter` is skipped until
+`testapks/flutter-fixture/build.sh release` has built its APKs, which downloads the 1.5 GB Flutter SDK and needs an Android SDK with an NDK:
 
 ```bash
 scripts/docker-build.sh apksim:ci
@@ -355,5 +358,5 @@ The rest of the command is on [the adb device page](https://apksim.dev/latest/ad
 
 ## Commands that are Mac only
 
-`apksim use`, `finder`, `avd`, `emulator`, `os`, `beam install` and `beam uninstall` refuse in the image, with exit code 2.
+`apksim use`, `gles`, `finder`, `avd`, `emulator`, `os`, `beam install` and `beam uninstall` refuse in the image, with exit code 2.
 A beamed instance does not start there either, because its sandbox is macOS's.

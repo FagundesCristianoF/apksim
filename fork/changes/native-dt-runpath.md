@@ -9,13 +9,13 @@
   - Only entries that start with `$ORIGIN` or `${ORIGIN}` count: other folders are a device's or the building machine's.
   - In a class loader the app made, the loaded libraries are that loader's, and a library found by a `DT_RUNPATH` looks for
     others in the loader's folder, not in its own.
-  - There too a library is known by its file's name; its `DT_SONAME` counts only for `android_dlopen_ext`.
+  - There too a library is known by its file's name first, then, for a plain name, by its `DT_SONAME` (upstream 1193).
   - A library without the entry is still refused when what it needs lies only beside it, as on a device.
 - Touches:
   - Upstream files changed:
     - `native/elfloader.c`, `native/elfloader.h`: `origin_of`, `elf_in_runpath`, `Module.runpath`, `Module.origin`, the
       `DT_NEEDED` loop of `load_in`, whose `dir` is the folder of the class loader's libraries
-    - `native/bionic_common.c`: `open_library`, with `elf_loaded_for` of `native/elfloader.c`
+    - `native/bionic_common.c`: `open_library`, with `elf_loaded_in` of `native/elfloader.c`
     - `scripts/ci-changes.sh`: `loader_re` knows the fixture's files
     - `testapks/loader-fixture/build.sh`: builds the fixture
     - `testapks/composeapp/app/src/androidTest/kotlin/dev/apksim/composeapp/NativeLoaderTest.kt`: `aLibraryFindsOthersByItsRunpath`

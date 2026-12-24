@@ -33,7 +33,12 @@ import org.robolectric.shadows.ShadowSurfaceView;
  * invalidate views, which a window being recorded must not see. Each callback hears surfaceCreated once for a surface
  * and surfaceChanged once for a size and format, however it came to be registered ({@link #tell}).
  *
- * <p>Running instances only: test runs keep Robolectric's holder, which their tests drive (getFakeSurfaceHolder).
+ * <p>The holder's Surface is one object for the view's life and never null, as on a device: empty and invalid until the
+ * surface comes up, and again once it went. A view may ask for it while it is attached (Flutter's video_player does in a
+ * platform view), and an app may keep the one it got in onCreate.
+ *
+ * <p>Running instances only: test runs keep Robolectric's holder, which their tests drive (getFakeSurfaceHolder), with
+ * that Surface, which stays invalid there.
  */
 @Implements(SurfaceView.class)
 public class ShadowSimSurfaceView extends ShadowSurfaceView {
@@ -45,8 +50,9 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
 
   @RealObject private SurfaceView real;
   private final Holder holder = new Holder();
-  private SurfaceTexture texture;
-  private Surface surface;
+  private final FakeSurfaceHolder testHolder = new TestHolder();
+  private final Surface surface = new Surface();  // the view's one: valid while there is a texture (or until the app releases it)
+  private SurfaceTexture texture;  // null: there is no surface
   private int width;
   private int height;
   // The buffer size the app asked for (SurfaceHolder.setFixedSize), else 0: the view's size.
@@ -86,7 +92,12 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
   @Implementation
   @Override
   protected SurfaceHolder getHolder() {
-    return testRun() ? super.getHolder() : holder;
+    return testRun() ? testHolder : holder;
+  }
+
+  @Override
+  public FakeSurfaceHolder getFakeSurfaceHolder() {
+    return testHolder;
   }
 
   @Implementation
@@ -116,7 +127,7 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
   private boolean stale() {
     if (real.getWidth() <= 0 || real.getHeight() <= 0 || !real.isAttachedToWindow()) return false;
     if (hidden()) return false;
-    return surface == null || width != bufferWidth() || height != bufferHeight();
+    return texture == null || width != bufferWidth() || height != bufferHeight();
   }
 
   /** Creates the surface once the view has a size, and reports size changes. */
@@ -124,10 +135,12 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
     if (!stale()) return;
     width = bufferWidth();
     height = bufferHeight();
-    if (surface == null) {
+    if (texture == null) {
       texture = new SurfaceTexture(false);
       VideoSurfaces.attach(texture, real);
-      surface = new Surface(texture);
+      // The name first: it says whose surface this is ([VideoSurfaces.textureOf]) as soon as the handle makes it valid.
+      org.robolectric.util.ReflectionHelpers.setField(Surface.class, surface, "mName", texture.toString());
+      surface.transferFrom(new Surface(texture));
     }
     // The buffers' size: the fixed size, else the view's own (CameraX's PreviewView lays its SurfaceView out at the
     // camera resolution and scales it), which a camera stream opened into this surface has (FakeCamera).
@@ -141,22 +154,22 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
    * does one that throws, as SurfaceView's own: it logs the exception, and the callbacks after that one do not hear this.
    */
   private void tell(SurfaceHolder.Callback... callbacks) {
-    Surface told = surface;
+    SurfaceTexture told = texture;
     int[] now = {width, height, format};  // a callback may ask for another before it throws
     try {
       call(told, callbacks);
     } catch (Exception e) {
       Log.e(TAG, THREW, e);
-      if (surface != told) return;
+      if (texture != told) return;
       for (SurfaceHolder.Callback c : callbacks) heard.put(c, now.clone());
     }
   }
 
-  private void call(Surface told, SurfaceHolder.Callback... callbacks) {
+  private void call(SurfaceTexture told, SurfaceHolder.Callback... callbacks) {
     for (SurfaceHolder.Callback c : callbacks) {
       if (heard.putIfAbsent(c, new int[3]) != null) continue;
       c.surfaceCreated(holder);
-      if (surface != told) return;
+      if (texture != told) return;
     }
     for (SurfaceHolder.Callback c : callbacks) {
       int[] had = heard.get(c);
@@ -165,7 +178,7 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
       had[1] = height;
       had[2] = format;
       c.surfaceChanged(holder, format, width, height);
-      if (surface != told) return;
+      if (texture != told) return;
     }
   }
 
@@ -176,7 +189,7 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
    * removed while the view is hidden is forgotten as it goes ({@link Holder#removeCallback}).
    */
   private void forgetRemoved() {
-    if (surface != null) heard.keySet().retainAll(holder.callbacks);
+    if (texture != null) heard.keySet().retainAll(holder.callbacks);
   }
 
   @Implementation
@@ -194,7 +207,7 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
   @Implementation
   protected void onDetachedFromWindow() {
     real.getViewTreeObserver().removeOnPreDrawListener(preDraw);
-    if (surface != null) {
+    if (texture != null) {
       try {
         for (SurfaceHolder.Callback c : holder.callbacks) c.surfaceDestroyed(holder);
       } catch (Exception e) {
@@ -202,7 +215,7 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
       }
       VideoSurfaces.detach(texture);
       surface.release();
-      surface = null;
+      texture.release();  // a producer that is late would queue its frames in it, for nobody
       texture = null;
       width = height = 0;
       heard.clear();
@@ -257,8 +270,15 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
     void onWindowVisibilityChanged(int visibility);
   }
 
+  /** A test run's holder: Robolectric's, whose getSurface() is null. */
+  private final class TestHolder extends FakeSurfaceHolder {
+    @Override public Surface getSurface() { return surface; }
+  }
+
   private final class Holder implements SurfaceHolder {
     final Set<Callback> callbacks = new CopyOnWriteArraySet<>();
+    private final java.util.concurrent.locks.ReentrantLock locked = new java.util.concurrent.locks.ReentrantLock();
+    private Surface drawnInto;
 
     @Override public void addCallback(Callback callback) {
       if (!callbacks.add(callback)) return;
@@ -267,7 +287,7 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
       // addCallback, or what it does after the read (no valid surface: back to its placeholder) undoes it.
       // By then a traversal may have told it, if it was added before the surface came up ({@link #tell}).
       real.post(() -> {
-        if (surface != null && callbacks.contains(callback)) tell(callback);
+        if (texture != null && callbacks.contains(callback)) tell(callback);
       });
     }
     @Override public void removeCallback(Callback callback) {
@@ -289,7 +309,7 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
     }
     // The traversal makes the surface, which a view back in its window has no size for yet; this only resizes it.
     private void resize() {
-      if (surface != null) update();
+      if (texture != null) update();
     }
     @Override public void setFormat(int f) {
       // As the framework's SurfaceView: OPAQUE becomes RGB_565, "for backward compatibility"; the rest stays as asked.
@@ -297,13 +317,41 @@ public class ShadowSimSurfaceView extends ShadowSurfaceView {
       if (chosen == format) return;
       format = chosen;
       real.post(() -> {
-        if (surface != null) tell(callbacks.toArray(new Callback[0]));
+        if (texture != null) tell(callbacks.toArray(new Callback[0]));
       });
     }
     @Override public void setKeepScreenOn(boolean screenOn) {}
-    @Override public Canvas lockCanvas() { return null; }
-    @Override public Canvas lockCanvas(Rect dirty) { return null; }
-    @Override public void unlockCanvasAndPost(Canvas canvas) {}
+    @Override public Canvas lockCanvas() { return lock(null, false); }
+    @Override public Canvas lockCanvas(Rect dirty) { return lock(dirty, false); }
+    @Override public Canvas lockHardwareCanvas() { return lock(null, true); }
+
+    /** One thread at a time from lock to unlock, and null without a surface, as SurfaceView's own holder. */
+    private Canvas lock(Rect dirty, boolean hardware) {
+      locked.lock();
+      Canvas c = null;
+      Surface s = surface;
+      if (s != null && s.isValid()) {
+        try {
+          c = hardware ? s.lockHardwareCanvas() : s.lockCanvas(dirty);
+        } catch (Exception e) {
+          android.util.Log.e("SurfaceHolder", "Exception locking surface", e);
+        }
+      }
+      if (c == null) locked.unlock();
+      else drawnInto = s;
+      return c;
+    }
+
+    @Override public void unlockCanvasAndPost(Canvas canvas) {
+      Surface s = drawnInto;
+      drawnInto = null;
+      try {
+        // Released meanwhile (the view left its window): the frame is nobody's.
+        if (s != null && s.isValid()) s.unlockCanvasAndPost(canvas);
+      } finally {
+        locked.unlock();
+      }
+    }
     @Override public Rect getSurfaceFrame() { return new Rect(0, 0, width, height); }
     @Override public Surface getSurface() { return surface; }
   }

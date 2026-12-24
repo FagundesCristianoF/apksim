@@ -243,6 +243,7 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
   assets_init(env);
   alooper_init(env);
   atrace_init(env);
+  nativegl_init(env);
   const char *dir = (*env)->GetStringUTFChars(env, jdir, NULL);
   strlcpy(search, dir, sizeof search);
   elf_set_search_dir(dir);
@@ -259,9 +260,8 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
 }
 
 // Once per library, at its first load from Java, even when it came in earlier as another's dependency: ART keeps its
-// own list of libraries System.load'ed and runs JNI_OnLoad for one not on it (fbjni registers its natives there).
-// ART finds it with dlsym(handle), so a library without one runs that of the first library it needs that has one, which
-// runs again when the app loads that library itself.
+// own list of libraries System.load'ed and runs JNI_OnLoad for one not on it (fbjni registers its natives there). It
+// asks bionic's dlsym for it, which finds that of a library it needs when it has none (issue 1135).
 JNIEXPORT void JNICALL Java_dev_apksim_ElfLoader_nativeOnLoad(JNIEnv *env, jclass c, jlong handle, jobject loader) {
   Module *m = (Module *)handle;
   if (!m->jni_onload_done) {

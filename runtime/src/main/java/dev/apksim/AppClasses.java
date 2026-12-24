@@ -235,14 +235,19 @@ final class AppClasses {
 
   /** The cached translation of a class, if what it was made from still holds. */
   private byte[] cached(int[] at, String name) {
-    if (resolver == null) return cache.get(at[0], name, this::answer, hashOf(at, name));
+    return (byte[]) cached(at, name, false);
+  }
+
+  /** A byte[], or a ByteBuffer when {@code mapped} and a pack has the class ({@link ClassCache#get}). */
+  private Object cached(int[] at, String name, boolean mapped) {
+    if (resolver == null) return cache.get(at[0], name, this::answer, hashOf(at, name), mapped);
     // Answered before the cache is asked, not under its lock: an answer here can load a class of a parent loader's,
     // with that loader's lock, which another thread may hold while it waits for the cache.
     String[] owners = cache.owners(slot(at[0]), name);
     if (owners == null) return null;
     Map<String, Integer> now = new java.util.HashMap<>();
     for (String o : owners) now.put(o, answer(o));
-    byte[] hit = cache.get(slot(at[0]), name, o -> now.getOrDefault(o, -1), () -> null);
+    Object hit = cache.get(slot(at[0]), name, o -> now.getOrDefault(o, -1), () -> null, mapped);
     if (hit != null) RUN_TIME_CACHED.incrementAndGet();
     return hit;
   }
@@ -697,21 +702,44 @@ final class AppClasses {
     return false;
   }
 
-  private boolean usesKotlinReflect() {
+  /** Whether one of the DEX files has a string that starts with {@code prefix} (ASCII). */
+  private boolean hasStringInDexes(String prefix) {
+    for (DexFile dex : dexes) {
+      if (dex.hasStringStarting(prefix)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether the app may read the {@code @kotlin.Metadata} of its classes at run time. A minified app's library classes
+   * have other names (issue 1162: kotlin-reflect's ReflectionFactoryImpl was "kx"), so by what R8 leaves:
+   * <ul>
+   * <li>The annotation's name as a string: kotlin-reflect compares each annotation of a class with it, Moshi looks the
+   *     class up by it.
+   * <li>R8's marker. R8 removes the annotation from every class but those the app's rules keep it on, so what is there
+   *     was asked for, and code that names the annotation's class (kotlin-metadata-jvm, the app's own) leaves nothing
+   *     else to go by. An app that keeps none has nothing to leave out.
+   * </ul>
+   */
+  private boolean readsKotlinMetadata() {
     return hasClassInDexes("kotlin/reflect/jvm/internal/ReflectionFactoryImpl")
         || hasClassInDexes("com/squareup/moshi/kotlin/reflect/KotlinJsonAdapterFactory")
-        || hasClassInDexes("com/fasterxml/jackson/module/kotlin/KotlinModule");
+        || hasClassInDexes("com/fasterxml/jackson/module/kotlin/KotlinModule")
+        || hasClassInDexes("kotlin/metadata/jvm/KotlinClassMetadata")
+        || hasClassInDexes("kotlinx/metadata/jvm/KotlinClassMetadata")
+        || hasStringInDexes("kotlin.Metadata")
+        || hasStringInDexes("~~R8{");
   }
 
   /**
    * Whether to leave out the classes' {@code @kotlin.Metadata} (it is read only through reflection, and is 15-20% of a
-   * Kotlin class's annotations): in a launch, when the APK brings nothing known to read it. A test process keeps it
+   * Kotlin class's annotations): in a launch, when nothing in the APK shows that it reads it. A test process keeps it
    * whatever the APKs bring, as a device does: its test APK reflects on the app's classes with libraries the app does
    * not have (MockK brings kotlin-reflect and tells a suspend function by it), and a test may ask for it itself.
    */
   private boolean shouldStripKotlinMetadata() {
     if ("false".equals(System.getProperty("apksim.stripKotlinMetadata"))) return false;
-    return !forTests && !usesKotlinReflect();
+    return !forTests && !readsKotlinMetadata();
   }
 
   /** Single-pass scan of the APK's ZIP central directory for all classes*.dex entries, or null for zip64. */
@@ -1072,6 +1100,11 @@ final class AppClasses {
   }
 
   byte[] translate(String internalName) {
+    return (byte[]) translate(internalName, false);
+  }
+
+  /** The class's bytes: a byte[], or with {@code mapped} the class cache's own as a ByteBuffer when it has them. */
+  private Object translate(String internalName, boolean mapped) {
     int[] at = find(internalName);
     if (at == null) return null;
     if (MethodCounts.ON && "/app/".equals(root)) MethodCounts.loaded(internalName);
@@ -1088,7 +1121,7 @@ final class AppClasses {
         commitAhead(internalName, at, done);
         return done.bytes;
       }
-      byte[] hit = cached(at, internalName);
+      Object hit = cached(at, internalName, mapped);
       if (hit != null) return hit;
     }
     // Per-class coordination: if a worker is already translating this class, wait only for it.
@@ -1606,7 +1639,11 @@ final class AppClasses {
       AppLoader.Added added = app ? AppLoader.added() : null;
       byte[] b = app ? AppLoader.named(name) : null;
       if (b == null && added != null) b = added.first(name);
-      if (b == null && find(name) != null) b = translate(name);
+      if (b == null && find(name) != null) {
+        Object own = translate(name, MappedClass.ON);
+        if (own instanceof java.nio.ByteBuffer mapped) return MappedClass.stream(mapped);
+        b = (byte[]) own;
+      }
       if (b == null && added != null && !installedHas(name)) b = added.last(name);
       if (b == null && app && !installedHas(name)) b = AppLoader.beyond(name);
       if (b != null) return new ByteArrayInputStream(b);
@@ -1826,7 +1863,11 @@ final class AppClasses {
             } catch (IOException e) {
               return -1;
             }
-            return in instanceof ByteArrayInputStream b ? b.available() : -1;
+            try {
+              return in instanceof ByteArrayInputStream || MappedClass.is(in) ? in.available() : -1;
+            } catch (IOException e) {
+              return -1;
+            }
           }
         };
       }

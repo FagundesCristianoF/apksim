@@ -71,6 +71,7 @@ public final class MainActivity extends Activity {
   private static final int LEGACY = 1;
   private static final int ONE_TAP = 2;
   private static final int BUTTON_FLOW = 3;
+  private static final int PICK = 4;
 
   private String server = "100000000001-apksimfixture.apps.googleusercontent.com";
   private String backend;
@@ -82,6 +83,7 @@ public final class MainActivity extends Activity {
   private int presses;
   private boolean emulated;
   private String waiting;
+  private String picking;
   private CancellationSignal cancel;
   private Executor main;
 
@@ -212,6 +214,12 @@ public final class MainActivity extends Activity {
   private void configure(Intent intent) {
     Uri u = intent == null ? null : intent.getData();
     if (u == null) return;
+    if ("pick".equals(u.getHost())) {  // a file, by a link: the dialog of a sign-in that is open covers the buttons
+      picking = "PICK#" + ++presses;
+      Log.i("GSI", picking + " START");
+      startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("*/*"), PICK);
+      return;
+    }
     if (u.getQueryParameter("server") != null) server = u.getQueryParameter("server");
     if (u.getQueryParameter("backend") != null) backend = u.getQueryParameter("backend");
     if (u.getQueryParameter("nonce") != null) nonce = u.getQueryParameter("nonce");
@@ -244,6 +252,10 @@ public final class MainActivity extends Activity {
 
   @Override protected void onActivityResult(int request, int result, Intent data) {
     super.onActivityResult(request, result, data);
+    if (request == PICK) {
+      done(picking, "OK pick result=" + result + " file=" + (data != null && data.getData() != null));
+      return;
+    }
     String n = waiting;
     try {
       if (request == LEGACY) {

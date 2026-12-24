@@ -10,7 +10,10 @@
   - An instance asks for the same emulator place each time; more than sixteen instances share places evenly. A place somebody else has is never taken, and only the
     instance's own serial is ever sent to the adb server.
   - With all sixteen emulator places taken it is `localhost:PORT`, connected at the start and disconnected at the end.
+    A restart keeps that serial too, and `adb install` of another build answers through it (upstream 1143's handover:
+    `Updates.adopt` and no disconnect while `AdbServer.handing`).
   - The adb ports are on loopback only.
+  - A restart in the same process keeps the port and serial it has (upstream's `Restarts.adbPort`), ahead of `N`.
   - `--adb emulator` alone is as upstream has it: lowest free place, and an error when there is none.
 - Touches:
   - Upstream files changed:

@@ -266,7 +266,8 @@ loop. (The Mac window already tells its own resizes from the user's apart: `self
   foreground would. Whether a hidden tab should also pause the app (`home`) is left to measure on real apps.
 - The Mac clipboard does not follow the app's either way (unlike an ordinary instance: see "The beam sandbox"),
   `http(s)` links open in the Mac's browser, notifications and permission prompts appear as today in the page, file
-  pickers stay `pick`-less as in serve until there is a page-side picker.
+  pickers stay `pick`-less as in serve until there is a page-side picker (a folder or a place to save is chosen in the app's
+  own screen, on its /sdcard).
 - Networking is the visitor's: the app reaches what their Mac reaches over IPv4, but not loopback, inside the beam
   sandbox (writes only to its own slot, scratch and out folder; "The beam sandbox"). The consent prompt says so.
 
@@ -537,7 +538,8 @@ sandbox of their own (`APKSIM_BEAM_SANDBOX`, set by the agent; standbys named wi
   is a link or resolves elsewhere), its standby's socket, Metal's shader cache and `/dev/null`: not apksim's own files wherever it is installed
   (a Homebrew install is outside the home folder), the temp folder (the launcher's link to its libraries is there),
   `/tmp`, or anything another process runs or loads.
-- **Reads**: nothing in the home folder but apksim, its libraries and the JDK (metadata only for the rest: resolving a
+- **Reads**: nothing in the home folder but apksim, its libraries, the JDK and the two files of the OpenGL ES library that
+  Flutter apps draw with (`APKSIM_GLES_DIR`'s, `apksim gles install`'s and the Android SDK emulator's: refused until then, so every beamed Flutter app stopped; metadata only for the rest: resolving a
   path stats the folders above it; listing is refused); in the state folder not the agent's folder (but the uploaded
   builds and its build caches), serve's files, autofill, screenshots, saved instances (`instances/`), `cache/` (other apps' data, the shared class
   and APK caches) or `tmp/` (another instance's scratch, where files it shares are copied), except `beam-N` slots,
@@ -1630,8 +1632,8 @@ the screen size), `wheel X Y AMOUNT` (inject-scroll: apksim's notches over scrcp
 `rotate portrait|landscape|left|right` (auto-rotate off and `user_rotation` set; an app that fixes its orientation, the
 lock screen included, stays as it is, as in a hand), `logcat on|off` (`adb logcat --pid` of the app into the session's
 log). The tab's `device`, `viewport`, `window`, `camera`, `sensor`, `sysfs`, `fold`, `inspect` (in a session without the inspector), `rec`, `keep`,
-`appearance`, `locale`, `fontscale`, `animscale`, `permission`, `audio`, `video`, `rotary`, `ambient`, `detach`, `attach` and
-`handoff` answer `r refused: not on a device session` (`Session.SIMULATOR_ONLY`), and the bridge answers any other
+`appearance`, `locale`, `fontscale`, `animscale`, `permission`, `audio`, `video`, `rotary`, `ambient`, `tile`, `detach`, `attach`
+and `handoff` answer `r refused: not on a device session` (`Session.SIMULATOR_ONLY`), and the bridge answers any other
 command it lacks (`network failures` too) `error: X: not on a device session`. A shell line (`shell ID LINE`) runs as `adb shell` on the device:
 full (as typed) only for a start with `"adb": true` while `allow-adb` is on (the agent starts the bridge with
 `--full-shell`); else limited: the simulated session's rules (`TabShell.refusal`), nothing the device's shell would read

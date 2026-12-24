@@ -5,7 +5,7 @@ one file for each change of behavior the fork carries, so that whoever brings in
 still be true afterwards, and how to prove it. Git shows which lines differ; it does not say why, or what a conflict
 must not lose.
 
-- Last upstream commit synced: `d3789fdf3974a6535b1fbc5ffdd66fd552bc9001` (2026-12-22, upstream 1151)
+- Last upstream commit synced: `12dff698f80a1bfc4e1bdb019ad8008bbd6c3bad` (2026-12-23, upstream 1322)
 
 That is `git merge-base origin/main upstream/main`, with `upstream` a remote for aglose/apksim.
 
@@ -76,6 +76,12 @@ changes an entry, or moves a file.
 
 One line each: the change, its pull request, the sync that dropped it, and why.
 
+- `JNI_OnLoad` is looked up in the libraries a library needs too (#39): dropped in the sync to 12dff698, upstream merged the
+  same lookup as its 1135. The fork's test, which counts the calls, stays.
+- scanf with more than 12 conversions (part of #40), and `pthread_cleanup_push`, `pthread_exit` and `pthread_gettid_np` (part
+  of #49): dropped in the sync to 12dff698, upstream has them (its 1210 and `ca589eb2`). The rest of both entries stays.
+- A key leaves touch mode (`TouchMode.left`, part of #92): dropped in the sync to 12dff698, upstream's
+  `ShadowSimViewRootImpl.ensureTouchMode` does it. The rest of the entry stays.
 - `registerFrameCommitCallback` is answered (#45): dropped in the sync to d3789fdf, upstream merged the same code as its 1152.
 - The keyboard's insets belong to the window that has the input (#44): dropped in the sync to d3789fdf, upstream merged the
   same code as its 1151.

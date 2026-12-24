@@ -72,16 +72,20 @@ refresh rate (no more than `--max-fps`) are the device's too.
 **Watches** (`watch`, `watch-small`, `watch-large`):
 
 - **What the app sees:** `isScreenRound`, watch UI mode and `android.hardware.type.watch`.
+    `WearableButtons` (Wear Input) reports two buttons on every watch: `STEM_PRIMARY`, the crown, at three o'clock, and
+    `STEM_1` at four.
 - **Input:** the wheel is the crown (rotary input; `rotary N`), and `key STEM_1`, `STEM_2` and `STEM_PRIMARY` are
     the buttons. Positive `rotary N` scrolls down, negative scrolls up. Apps can query the crown through
     `InputDevice` and read its `AXIS_SCROLL` range. Use `rotary 1 4 30` for four turns at least 30 ms apart
-    (default interval 20 ms).
+    (default interval 20 ms; two minutes at most in all).
 - **Ambient mode:** `ambient on|off` (`ambient on burnin lowbit` for a display that asks for burn-in protection or low-bit drawing) enters it through a stand-in `com.google.android.wearable` library and Wear Compose's `rememberAmbientModeManager()`.
 - **Health Services:** `MeasureClient` works, and measures the heart rate that `sensor heart-rate 72` sets
     (`off`: no reading). `ExerciseClient` and `PassiveMonitoringClient` are not there yet.
+- **Tiles** (from a source checkout, after `scripts/build-tile-host.sh`): `tile list` names the app's tiles and `tile show COMPONENT` draws one as a watch does. Taps, screenshots and `nodes` work on it, and an activity it opens goes above it. `tile` says whether it is shown or why not, `tile refresh` asks for it again, `tile remove` takes it away as the user can. Start with `--no-activity` to run the tile alone.
 - **Shape:** On round watches, `shot watch.png` and first-frame `--shot watch.png` save a PNG with transparent
     corners, using the same circle as `serve`. Use `shot --raw watch.png` to keep the full rectangular frame
-    for existing screenshot baselines. The Mac window stays square.
+    for existing screenshot baselines (`snapshot.py --raw`, or `"raw": true` in its spec, does so for
+    [screenshot tests](screenshot-tests.md)). The Mac window stays square.
 
 Density is 2 (xhdpi) unless given (the named phones and folds have their own). You can also switch devices while the app runs, from the Device menu or with the
 `device` command.
@@ -123,14 +127,17 @@ apksim compat --json app.apk
 The report lists the package, SDK levels, available native ABIs and the host ABI inferred from Python.
 Read each finding as a prediction for the path that uses that feature.
 
-- **Supported** means that particular check passed. For example, the APK has libraries for this CPU.
+- **Supported** means that particular check passed. For example, the APK has libraries for this CPU. For Flutter and
+  other native code that draws with OpenGL ES, the report on a Mac says which library this Mac has for it (`glesLibrary` in the JSON).
 - **Partial** covers simulated hardware and limits such as network traffic the recorder cannot see. Camera,
   BLE and biometrics findings include the relevant controls. Cronet and Ktor CIO bypass the network tap.
   Bundled SQLite bypasses framework SQL recording. A Play Services or WebView reference may come from
   unused library code. An unresolved function import can let the library load but fail when called. An
   enabled activity that is, or extends, `android.app.NativeActivity` that is not the launcher (nor the
-  target of an enabled alias) cannot start.
-- **Likely blocker** covers a missing ABI, a required native library absent for this ABI, an incomplete split
+  target of an enabled alias) cannot start. A library that uses Vulkan, which apksim does not have, is named:
+  apps that fall back to OpenGL ES or the CPU run.
+- **Likely blocker** covers a Flutter app on a Mac without that library ([`apksim gles install`](installation.md#flutter-apps-on-a-mac)
+  gets it), a missing ABI, a required native library absent for this ABI, an incomplete split
   set, or an enabled launcher activity (or enabled alias targeting one) that is, or extends,
   `android.app.NativeActivity` (apksim does not implement its native loader). Components explicitly
   disabled with `android:enabled="false"` (or under a disabled application) are ignored. On Mac, if
@@ -142,8 +149,7 @@ JSON includes `findings` with `status`, `check` and `message`, the exact framewo
 `sharedCodeData16k` separately. The loader can accept a 4 KB library when only read-only data will share
 a code page. These checks concern ELF segments. They do not check the APK's ZIP alignment.
 `missingDependencies` lists required libraries (`DT_NEEDED`) absent from both the host ABI's APK directory
-and the loader's system library list. `missingImports` lists unresolved strong imports, including OpenSL ES calls and, outside a Mac, native EGL
-and GLES ones. An unreadable library has an `error` instead.
+and the loader's system library list. `missingImports` lists unresolved strong imports, including OpenSL ES calls. An unreadable library has an `error` instead.
 
 The scanner reads manifest declarations and DEX references, including unused dependencies. It can miss
 renamed classes, reflection, dynamically loaded code and imports resolved at run time. It assumes the APK's
@@ -156,8 +162,8 @@ or usage exits 2. The separate `compat` control command reports compatibility ga
 APKMirror `.apkm` (not an encrypted one) or a folder of APKs (a base and its splits). The base and its language,
 density, ABI and feature splits run as one app: each split's resources, the ABI split's native libraries and the
 feature splits' code. Splits for another ABI are left out, and every language and density split is kept, so changing
-the locale or the device finds their resources. `adb install-multiple` of the same set is accepted ([adb
-device](adb-device.md)).
+the locale or the device finds their resources. `adb install-multiple` of the same set succeeds without restarting the
+app, and another build of the app or another set of its splits restarts it with those ([adb device](adb-device.md)).
 
 ```bash
 apksim app.apks                # bundletool build-apks --bundle=app.aab --output=app.apks
@@ -359,7 +365,7 @@ never come.
 | `--audio on\|mute\|off` | `mute` keeps the timing and plays silence; `off` lists no AAC, MP3 or Opus codecs |
 | `--anim-scale N` | The animator duration scale from the start: 0 jumps animations to their end, 10 slows them. In test runs it is set again at each test's setup |
 | `--ui-inspect names,recompositions,attributes` | Turn on parts of the [UI inspection](ui-inspection.md) before the first screen: composables' names and call sites, recomposition counts, views' XML attributes. Without it each is a control command followed by `recreate` |
-| `--gles on\|off` | OpenGL ES for Java and Kotlin code, and for native code in a context they made current, offscreen and in a `TextureView`; in running instances also in a `SurfaceView` or `GLSurfaceView`, which stay blank with `--instrument` (on in test runs by default; off falls back to Robolectric's stand-ins, which draw nothing, and takes native EGL from native code on a Mac) |
+| `--gles on\|off` | OpenGL ES for Java and Kotlin code, and for native code in a context they made current, offscreen and in a `TextureView`; in running instances also in a `SurfaceView` or `GLSurfaceView`, which stay blank with `--instrument`. `MediaCodec`'s H.264 encoder lists `COLOR_FormatSurface` and takes an input Surface only where this is on (on in test runs by default; off falls back to Robolectric's stand-ins, which draw nothing, and takes native EGL from native code) |
 
 **`--max-fps`** keeps animations at their speed in fewer frames, and the app still sees the display's refresh
 rate (a [named device](#devices)'s is at most N). It is the biggest saving for many headless instances: the test app's Shader tab costs about 0.7 of a core at
@@ -423,7 +429,7 @@ and backs the app's current data up first. Look at the plan with `--dry-run` bef
 |---|---|
 | `--instrument TEST.apk` | Run a test APK against the app ([below](instrumented-tests.md)) |
 | `-e KEY VALUE` | An instrumentation argument (`class`, `package`, or any your tests read) |
-| `--realtime-clock` | In test runs, the clock follows real time instead of skipping idle time |
+| `--realtime-clock` | In test runs, the clock follows real time instead of skipping idle time. Needed for an app that asks for frames without end from its start, such as one with a frame-rate monitor |
 | `--precise-waits on\|off\|auto` | With `--realtime-clock`, spin the last part of short waits where the OS wakes sleeps late (VM CI runners); `auto` probes and does nothing on a desktop Mac |
 | `--uia engine\|classic` | In test runs, UiAutomator's idle waits, gesture time and accessibility events decided in-process (`engine`, experimental: docs/uiautomator-engine.md); `classic` is the default |
 | `--start-activities` | In test runs, an activity the app starts comes up, as on a device, instead of only being recorded |

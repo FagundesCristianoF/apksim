@@ -9,6 +9,8 @@
 //   (also defining it): the first loaded after the caller wins, ahead of the child's own definition (301);
 // - onload_chain: a chain of interposers, parent to child to grandchild, each forwarding with RTLD_NEXT (123). The
 //   child's must reach the grandchild's, never the parent's, which needs the child (that would loop forever).
+// The parent has a JNI_OnLoad too, as libreactnative.so has: without one the child's would run at the parent's load
+// (onloaddepsfixture.c), and childValue would be registered whether or not the child's own load ran it.
 // Built seven times (build.sh): libonloadgrand.so (-DGRAND), libonloadchild.so (-DCHILD), which needs it,
 // libonloadlater1.so and libonloadlater2.so (-DLATER=1, 2), libonloadparent.so, which needs the child, libonloadext.so
 // (-DEXT), whose copies libcfixture.c opens with android_dlopen_ext, and libonloadextuser.so (-DEXTUSER), which needs it.
@@ -123,7 +125,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) {
 #else
 int onload_child_value(void);
 
-// So that the child's runs only at the child's own load (a library without one runs that of a library it needs).
+// Registers nothing: childValue is the child's to register.
 JNIEXPORT jint JNI_OnLoad(JavaVM *vm, void *reserved) { return JNI_VERSION_1_6; }
 
 JNIEXPORT jint JNICALL Java_dev_apksim_composeapp_OnLoadFixture_parentValue(JNIEnv *env, jclass c) {

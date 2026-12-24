@@ -1,18 +1,19 @@
 package dev.apksim.web;
 
 import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
+import android.os.RemoteException;
+import android.os.ServiceManager;
+import android.webkit.IWebViewUpdateService;
 import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
-import org.robolectric.annotation.Resetter;
 
 /**
- * The framework's own WebView on apksim's provider ({@link WebProvider}). Its rows in SimRunner.BASE_SHADOWS take the
- * place of Robolectric's stand-ins, which answer for the view without a page. Lazy: an app without WebViews loads
- * none of it but the package's name.
+ * The framework's own WebView on apksim's provider ({@link WebProvider}). Its rows in SimRunner.addLazyShadows take
+ * the place of Robolectric's stand-ins, which answer for the view without a page. Lazy: an app without WebViews loads
+ * none of it.
  */
 public final class WebShadows {
   /**
@@ -31,29 +32,11 @@ public final class WebShadows {
 
   @Implements(WebView.class)
   public static class ShadowSimWebView extends org.robolectric.shadows.ShadowViewGroup {
-    private static PackageInfo installed;
-
-    public static void setCurrentWebViewPackage(PackageInfo p) {
-      installed = p;
-    }
-
-    /** With its signer, which a device's names too. Read when asked for, not at the launch, which sets the package. */
+    /** The update service's (InstallState.standInWebView). WebView's own code asks only a device with the webview feature. */
     @Implementation
-    protected static PackageInfo getCurrentWebViewPackage() {
-      PackageInfo set = installed;
-      android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
-      if (set == null || set.signingInfo != null || set.signatures != null || app == null) return set;
-      try {
-        return app.getPackageManager().getPackageInfo(set.packageName, PackageManager.GET_META_DATA
-            | PackageManager.GET_SIGNATURES | PackageManager.GET_SIGNING_CERTIFICATES);
-      } catch (PackageManager.NameNotFoundException e) {
-        return set; // one a test made up
-      }
-    }
-
-    @Resetter
-    public static void reset() {
-      installed = null;
+    protected static PackageInfo getCurrentWebViewPackage() throws RemoteException {
+      IWebViewUpdateService updates = IWebViewUpdateService.Stub.asInterface(ServiceManager.getService("webviewupdate"));
+      return updates == null ? null : updates.getCurrentWebViewPackage();
     }
   }
 

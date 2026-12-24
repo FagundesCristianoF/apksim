@@ -48,4 +48,13 @@ public final class PluginNative {
   static void loading() {
     if (whileLoading != null) whileLoading.run();
   }
+
+  /** Calls dlopen(path, RTLD_NOW | (noload ? RTLD_NOLOAD : 0)) from the plugin's native code, returning the handle. */
+  public static native long dlopenPath(String path, boolean noload);
+
+  /** libscopeplugin.so's: the answer of the plugin's own libscopeother.so. */
+  public static native int scope();
+
+  /** libscopeplugin.so's: the answer of the app's libscopeglobal.so, 0 when it is not found. */
+  public static native int scopeEverywhere();
 }

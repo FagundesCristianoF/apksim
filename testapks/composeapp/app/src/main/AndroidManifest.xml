@@ -115,6 +115,15 @@
                 <data android:scheme="apksim" android:host="media" />
             </intent-filter>
         </activity>
+        <!-- apksim://webview[?url=URL]: a WebView with a page from memory (scripts/webview-check.py). -->
+        <activity android:name=".WebViewActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="webview" />
+            </intent-filter>
+        </activity>
         <!-- apksim://bitmaps: framework View drawing of scaled bitmaps (GpuBitmaps). -->
         <activity android:name=".ViewBitmapsActivity" android:exported="true">
             <intent-filter>
@@ -201,6 +210,15 @@
                 <data android:mimeType="image/vnd.apksim.sample" />
             </intent-filter>
         </activity>
+        <!-- apksim://labels: elements tap-text finds by a line of their description or by their hint (scripts/ui-inspect-check.py). -->
+        <activity android:name=".LabelsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="labels" />
+            </intent-filter>
+        </activity>
         <!-- apksim://timer: SystemClock against the wall clock, and onUserInteraction per input path (scripts/timer-check.py). -->
         <activity android:name=".TimerActivity" android:exported="true">
             <intent-filter>
@@ -280,6 +298,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="apksim" android:host="cyclic-nodes" />
+            </intent-filter>
+        </activity>
+        <!-- apksim://own-nodes: a view with accessibility nodes of its own, a chart's bars (scripts/ui-inspect-check.py). -->
+        <activity android:name=".OwnNodesActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="own-nodes" />
             </intent-filter>
         </activity>
         <!-- apksim://login: a username and password form in front of the rest, for the crawler's autofill walks (docs/crawl.md). -->
@@ -437,6 +464,15 @@
                 <data android:scheme="apksim" android:host="settings-intent" />
             </intent-filter>
         </activity>
+        <!-- apksim://documents: a folder chosen and a file saved with the system's documents app. -->
+        <activity android:name=".DocumentsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="documents" />
+            </intent-filter>
+        </activity>
         <!-- apksim://mediaplayer?src=NAME: the framework MediaPlayer over an asset's descriptor, as an app plays a sound effect (issue 488). -->
         <activity android:name=".MediaPlayerActivity" android:exported="true">
             <intent-filter>
@@ -471,6 +507,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="apksim" android:host="recreate" />
+            </intent-filter>
+        </activity>
+        <!-- apksim://permissions: a runtime permission asked for by a framework Fragment with no view, and by the activity. -->
+        <activity android:name=".PermissionsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="permissions" />
             </intent-filter>
         </activity>
         <!-- apksim://injected: constructor-injected Activity created via AppComponentFactory (issue 867). It has no
@@ -594,6 +639,16 @@
                 <data android:scheme="apksim" android:host="software" />
             </intent-filter>
         </activity>
+        <!-- apksim://nativepace: how soon the main thread runs native code's descriptor and frame callbacks
+             (scripts/native-pace-check.py). -->
+        <activity android:name=".NativePaceActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="apksim" android:host="nativepace" />
+            </intent-filter>
+        </activity>
         <!-- apksim://stack: SecondActivity over whatever is running ("Deeper" stacks more), for stack checks. -->
         <activity android:name=".SecondActivity" android:exported="true">
             <intent-filter>
@@ -655,6 +710,13 @@
         <provider android:name=".SharedProvider" android:authorities="${applicationId}.shared" android:exported="false"
             android:grantUriPermissions="true" />
         <provider android:name=".StartupProvider" android:authorities="${applicationId}.startup" android:exported="false" />
+        <!-- A documents provider an app ships: DocumentsTest lists it. -->
+        <provider android:name=".SampleDocumentsProvider" android:authorities="${applicationId}.documents" android:exported="true"
+            android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
         <!-- Refuses a second onCreate in one process, as LeakCanary's installer does (issue 353). -->
         <provider android:name=".OnceOnlyProvider" android:authorities="${applicationId}.onceonly" android:exported="false" />
         <!-- Runs in another process: must never be created in the app's main process, even on first use (issue 799). -->
@@ -679,6 +741,12 @@
                 <!-- Sent at every launch, and not to an app's manifest since Android 7. -->
                 <action android:name="android.net.conn.CONNECTIVITY_CHANGE" />
                 <action android:name="android.net.wifi.WIFI_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- Logs that the app was updated (scripts/adb-check.py). -->
+        <receiver android:name=".UpdatedReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
         <!-- apksim://slot: a Settings value and a /sdcard file that the next launch of the data slot must see (issues 82, 84). -->

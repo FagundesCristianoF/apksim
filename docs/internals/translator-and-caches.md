@@ -167,6 +167,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   (a stopped process holds it) is done without, from then on at once. A damaged pack counts as empty until its file is replaced.
   *In a test run* a process looks again (at most every 50 ms a DEX file, by the file's inode and size) at a pack that
   lacked a class, for what another process has saved since: an `apksim --prepare` beside it, or its neighbours.
+- Beside `classes/`, `cache/shaders/` keeps the shaders ANGLE compiled for apps that draw with their own GLES (native.md "ANGLE's shaders"), and on Linux Mesa's own cache (`MESA_SHADER_CACHE_DIR`).
 - `Prepare` (`apksim --prepare [--instrument TEST.apk] APP.apk`, also written `--prepare APP.apk TEST.apk`): fills what
   a first run would fill, running none of the APKs' code: `ApkCache`'s entry, and every class of every DEX file
   translated into its pack (`AppClasses.translateAll`: a DEX file at a time, on two thirds of the cores,
@@ -325,7 +326,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   are translated; `check-translator.sh` runs these two fixtures a second time with `-Dapksim.debugInfo=true` for that.
   It also rewrites app calls: `System.loadLibrary` → `Natives`, `new RuntimeShader` →
   `TrackedRuntimeShader`, `Canvas.draw*(…Paint)` of shapes and paths → `GpuCanvas`, `RenderEffect.create*` → `GpuEffects`,
-  a bitmap's or an image plane's pixels as a buffer → `BitmapPixels` (media.md),
+  a bitmap's pixels to or from a buffer → `BitmapPixels` (media.md),
   `new RenderNode` → `GpuRenderNode`, wall-clock reads (`System.currentTimeMillis`, java.time `X.now()`,
   `Clock.system*`, `new Date()`, `Calendar.getInstance`) → `SimClock`, and Compose's `CursorAnimationState(animate)`
   through `Snapshot.cursorBlink`. `Peephole` then shrinks each method (not with `--debug`): a parameter copy
@@ -386,22 +387,6 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   inline mock is made but its stubs answer null, whatever the translator does. `translate-all.java`: the test app and a
   large app (96,916 classes) identical; in test APKs
   only the advice classes (MockK's three, Mockito's `MockMethodAdvice` and two nested ones).
-- **Kotlin's metadata** (`AppClasses.shouldStripKotlinMetadata`, `ClassTranslator`'s `stripKotlinMetadata`): a launch
-  leaves out `@kotlin.Metadata` (15-20% of a Kotlin class's annotations, read only through reflection) unless the APK
-  brings kotlin-reflect, Moshi's `KotlinJsonAdapterFactory` or Jackson's `KotlinModule`; `-Dapksim.stripKotlinMetadata=false`
-  keeps it. Classes translated without it are cached apart (`ClassCache.open`'s `-nokm` suffix), and DEX files the
-  app loads at run time follow the app's choice. A test process (`--instrument`, and `ApkAot`'s cache for a pair of
-  APKs, `AppClasses.forTestHints`, whose classes such a process loads) keeps it for every APK whatever they bring, as a
-  device does: the decision used to look at the app APK (and a test APK's target) only, so when only the test APK had
-  kotlin-reflect (MockK brings it), MockK read an app's suspend function as a Java method ending in an ordinary
-  argument, matched the continuation with `eq` and found no answer (`MockKException: no answer found ... eq(continuation
-  {})`). Keeping it for test runs rather than when the test APK has kotlin-reflect covers what reads it without
-  kotlin-reflect too (Moshi's `ClassJsonAdapter` refuses a class with it, a test may ask for it). A test run of an app
-  without kotlin-reflect now uses the cache without the suffix, not the launches'. `MockkTest.aSuspendFunctionOfTheAppIsStubbed`
-  and `theAppsClassesKeepKotlinMetadata` (the app's `Greeter`): both failed before, pass now and on an API 36
-  emulator, and pass on the pair's startup cache (`APKSIM_TEST_AOT=1`), whose app classes carry the annotation where
-  the launch cache's do not. Not done: a launch still leaves it out for a library outside the list that reads it without kotlin-reflect
-  (Moshi's reflective adapter, kotlinx-metadata-jvm).
 - **Super calls to an interface's default**: HotSpot takes an `invokespecial` of an interface method only through a
   direct superinterface of the caller; ART's invoke-super naming an interface runs that interface's default
   (`FindVirtualMethodForInterfaceSuper` on the named interface) whatever the path to it. R8 leaves calls naming an
@@ -430,7 +415,11 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   questions in the test app against 1,143 before, its class cache 1% larger, cold launches the same within noise. Bytecode
   (`translate-all.java`): the test app (debug and minified) and the Wear test app identical; of
   play-services-wearable 18.2.0 and its dependencies (1,353 classes) that one class. Fixture: `ProtectedSibling`; only
-  the D8 build fails without this, as R8 makes the method public. `link-check.java` applies HotSpot's rule. Not done:
+  the D8 build fails without this, as R8 makes the method public. `link-check.java` applies HotSpot's rule. A
+  method declared in the caller's own package is treated alike: with one class loader HotSpot takes either call, verified or not,
+  and with two (a DexClassLoader's class) it is another package. HotSpot's verifier refuses the call as rewritten too (`VerifyError: Bad access to
+  protected data`: the receiver is not the caller's class). apksim loads translated classes unverified, but recording an APK's
+  own AOT cache verifies them, so a class with such a call should be left out of that cache (tried on hand-made classes, not with `ApkAot`). Not done:
   protected fields and constructors, a method declared by a framework class, a shared superclass that is itself
   package-private in another package.
 - **Reflective access** (`dev.apksim.dex.ArtAccess`): ART's `Method.invoke`, `Constructor.newInstance` and `Field`
@@ -499,6 +488,26 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     classes, 70 of syncup's 27,429, exactly the callers). The test app's suite passes (1,034 tests, none failed).
     ART's rules are read from its source (android17-release), not compared on a device.
 
+- **`ThreadPoolExecutor.setCorePoolSize` above the pool's maximum** (`dev.apksim.ThreadPools`, issue 1194): the JDK throws
+  IllegalArgumentException, Android took that check out for a library that sets the core size before the maximum
+  ("Android-changed" in libcore's `ojluni` ThreadPoolExecutor, android16-release). Picasso does, from its network listener,
+  and the crash ended an app at startup. A call on the class, on `ScheduledThreadPoolExecutor` or on a subclass of the
+  app's (found with the app's hierarchy, as for `loadClass`), a super call, and a call through an interface of the app's
+  whose receiver turns out to be a pool, first asks whether the size is above the maximum; if so `ThreadPools` sets it as
+  libcore does. Both read the JDK's own fields, as libcore's method does, not getters an app's subclass may override; the
+  package is opened only when one is needed (a size above the maximum, or a pool of a class of the app's). Every other
+  call stays the app's own, an app's override too (its super call is the one replaced). As on Android the maximum stays
+  as it was: a task given to the pool then gets a thread by the core size, while a thread started for a task already
+  waiting finds too many threads and ends.
+  - **Siblings:** android16-release's `java.util.concurrent` compared with JDK 24's, comments left out: no other
+    constructor or setter there takes what the JDK's refuses. Two differences that throw nothing are not handled:
+    `ScheduledThreadPoolExecutor` on Android drops delayed tasks already due when it is shut down with
+    `setExecuteExistingDelayedTasksAfterShutdownPolicy(false)`, and may skip missed runs of `scheduleAtFixedRate` (a
+    compat change). Calls by reflection keep the JDK's check.
+  - **Checks:** `fixture.Pools` in the translator fixture (R8 and D8; both threw before) and `ThreadPoolTest` in the test
+    app, not run on a device. `translate-all.java`: one of the test app's 34,904 classes changes, CameraX's
+    `CameraExecutor`, which makes such a call.
+
 - What the caches leave of a launch (2026-12-12, launch.md "Apps the cache was not trained on"): with a class cache
   and load hints, three corpus apps' warm launches translate nothing on the main thread and define their 2,000-2,600
   classes mostly on the load-ahead threads (4-7% of the main thread's samples are class loading); without the cache
@@ -507,6 +516,44 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   only on the first launch of a build. Known and not handled by the translator: a static initializer that loops over
   its own class's static fields runs each access through HotSpot's resolution path (launch.md "Static initializers
   that loop over their own fields"); caching such reads in locals is sound only between calls.
+
+## Kotlin's metadata
+A launch leaves `@kotlin.Metadata` out of an app that does not read it (`AppClasses.shouldStripKotlinMetadata`; 15-20% of
+the translated bytes of a build that is not minified; packs without it are in a `-nokm` folder of their own, and DEX files
+the app loads at run time follow the app's choice). `AppClasses.readsKotlinMetadata` tells, from all the app's DEX files as
+they are opened, and one sign is enough:
+- **A library's class by its name**: kotlin-reflect, Moshi's and Jackson's Kotlin modules, kotlin-metadata-jvm. In a
+  minified app these have other names: in an Expo app with R8, `KClass.primaryConstructor` was null for every enum and a
+  screen with a video player stayed blank (issue 1162).
+- **The string `kotlin.Metadata`**, which R8 does not change: kotlin-reflect compares the names of a class's annotations with it
+  (`JvmAnnotationNames.METADATA_FQ_NAME`), and Moshi looks the class up by it, also without its Kotlin module (it refuses
+  a Kotlin class no adapter takes, by the annotation). So an app with plain Moshi keeps the annotation now, minified or
+  not. Of about 50 public APKs, the five with kotlin-reflect have the string and no other.
+- **R8's marker**, the string `~~R8{...}`: R8 removes the annotation itself, from every class unless a rule keeps
+  `kotlin.Metadata`, and then from those no rule keeps (`KotlinMetadataEnqueuerExtension.done`). What is left was asked
+  for, and code that names the annotation's class (a renamed kotlin-metadata-jvm, the app's own) has no string to go
+  by. It costs little: 3% of the translated bytes of Markor, whose rules keep it on 1,902 of 8,986 classes and which never reads
+  it; most minified apps have none.
+
+Each is a binary search in a DEX file's sorted tables. `-Dapksim.stripKotlinMetadata=false` always keeps the annotation.
+`scripts/kotlin-reflect-check.sh` covers R8's marker, the string and kotlin-metadata-jvm's two names; no check has
+kotlin-reflect, Moshi's or Jackson's module under its own name.
+
+**A test process** (`--instrument`, and `ApkAot`'s cache for a pair of APKs, `AppClasses.forTestHints`, whose classes such a
+process loads) keeps it for every APK whatever they bring, as a device does. The decision used to look at the app APK (and
+a test APK's target) only, so when only the test APK had kotlin-reflect (MockK brings it), MockK read an app's suspend
+function as a Java method ending in an ordinary argument, matched the continuation with `eq` and found no answer
+(`MockKException: no answer found ... eq(continuation {})`). Keeping it for test runs rather than when the test APK has
+kotlin-reflect covers what reads it without kotlin-reflect too (Moshi's `ClassJsonAdapter` refuses a class with it, a test
+may ask for it). A test run of an app that does not read it uses the cache without the suffix, not the launches'.
+`MockkTest.aSuspendFunctionOfTheAppIsStubbed` and `theAppsClassesKeepKotlinMetadata` (the app's `Greeter`): both failed
+before, pass now and on an API 36 emulator, and pass on the pair's startup cache (`APKSIM_TEST_AOT=1`), whose app classes
+carry the annotation where the launch cache's do not. `scripts/class-cache-fill-check.sh` checks that `--prepare` for
+a test run fills no `-nokm` folder.
+
+Not done, each a launch without the annotation where a device has it: an app that is not minified and reads it only in its
+own code, by the class (`Metadata::class.java`); an app without a sign of it that loads code with kotlin-reflect at run
+time. The property helps in both.
 
 ## The runtime's libraries
 An app's classes are on the same class path as the runtime's (`AppClasses` appends an `apksim:` URL to the system
@@ -669,13 +716,14 @@ with several APKs.
 - **Libraries.** `ElfLoader` extracts `lib/<abi>/` from the base and then each split into the entry's `lib/`.
 - **adb.** `pm path` lists the base and each split. `adb install-multiple` (`pm install-create/-write/-commit` with
   several APKs, or `pm install-multiple`) of the running app succeeds when every APK is the one it runs (a split for
-  another ABI included); another build, a split it was not launched with, or splits of another app are refused with
-  the reason (adb.md).
+  another ABI included); another build of it, or another set of its splits, restarts the instance with that one, and splits
+  of another app are refused with the reason (adb.md).
 - Checked: `testapks/split-fixture` (`scripts/split-fixture-check.sh`): `.apks`, the same with a `toc.pb` of four
   variants (standalone at 21, the base alone at 26, the set at 29, another at 40), `.xapk`, `.apkm` and a folder each
   reach their first frame with `greeting=Hallo density=xhdpi native=42 feature=feature-ok` and four split names, warm
   and cold; the base alone ends with exit 10, and so does the set without this machine's ABI split, which names the ABI
-  it has; `adb install-multiple` of the running set gives Success, of a changed split a Failure. The test app's debug bundle split by bundletool 1.18.1 (`build-apks`, 93 APKs, two variants): 82
+  it has; `adb install-multiple` of the running set gives Success, a changed split
+  runs after a restart, and `-p` of one split keeps the others. The test app's debug bundle split by bundletool 1.18.1 (`build-apks`, 93 APKs, two variants): 82
   splits chosen, three ABIs left out, first frame and a `locale de-DE` change. Before this an archive was read as an
   APK and failed (no `AndroidManifest.xml`).
 - Not done: components a feature split's own manifest declares (AGP merges a dynamic feature's into the base's, so

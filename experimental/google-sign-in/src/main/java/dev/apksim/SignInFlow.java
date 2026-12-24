@@ -181,10 +181,12 @@ final class SignInFlow {
 
   /** {@code email} null: another account. */
   String choose(String email) {
-    if (now == null) return "error: no app is asking";
-    if (email == null && now.wants.knownOnly()) return "error: the app asked for accounts already here only";
+    if (now == null) return Answers.failed("error: no app is asking");
+    if (email == null && now.wants.knownOnly()) return Answers.failed("error: the app asked for accounts already here only");
     Account a = email == null ? null : accounts().byEmail(email);
-    if (email != null && (a == null || !ofDomain(a, now.wants.hostedDomain()))) return "error: not an account to choose here";
+    if (email != null && (a == null || !ofDomain(a, now.wants.hostedDomain()))) {
+      return Answers.failed("error: not an account to choose here");
+    }
     if (a == null) browser(now, null);
     else take(now, a);
     return "ok";

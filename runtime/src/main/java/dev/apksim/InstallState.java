@@ -47,6 +47,7 @@ final class InstallState {
     standInPicker(app);
     standInWebView(app);  // and for the WebView's version (crash reporters, device info)
     MediaStoreProvider.install(app);  // a system provider: there before the app's own start
+    DeviceDocuments.register(app);
     installProviders(app);
   }
 
@@ -107,7 +108,22 @@ final class InstallState {
     ((org.robolectric.shadows.ShadowApplication) org.robolectric.shadow.api.Shadow.extract(app))
         .grantPermissions("android.permission.INTERNET");
     MediaStoreProvider.install(app);  // attaching a provider starts AppOpsManager (~9 ms); reset before the launch
-    standInWebView(app);  // loads WebView's shadow and the addPackage path before the hand-off; reset before the launch
+    standInWebView(app);  // loads the update service and the addPackage path before the hand-off; reset before the launch
+    networks(app);
+  }
+
+  /**
+   * The host's networks, once: AndroidX WorkManager asks for the ConnectivityManager as it starts, in the app's own
+   * startup, and installing them for the first time loads ~200 android.net and android.net.wifi classes (~14 ms of a
+   * launch's main thread). A waiting standby grows by ~0.5 MB. The launch installs its own at the first lookup
+   * (LazySystemServices.forgetLoaded, at the end of the warm-up).
+   */
+  private static void networks(Application app) {
+    try {
+      HostNetworks.install(app);
+    } catch (Exception | LinkageError e) {
+      System.err.println("[apksim] standby: host networks: " + e);
+    }
   }
 
   /** The stand-in browser's package: what resolves a web link, as a device with Chrome does. */
@@ -185,8 +201,7 @@ final class InstallState {
    * The system's documents app: what resolves a request for a file, and here for a photo too (a device's gallery). Apps
    * and libraries ask before they start one (Flutter's file_picker: "Can't find a valid activity to handle the
    * request", and nothing is picked). A start for a result is answered as before, by ActivityResults (the Mac's file
-   * panel, `pick`). It says nothing of what ActivityResults cannot answer: ACTION_CREATE_DOCUMENT and
-   * ACTION_OPEN_DOCUMENT_TREE.
+   * panel; for a folder or a new file, a chooser over the app; `pick`).
    *
    * <p>It stands behind every other activity (priority -1), as the app's own picker or another app's is what opens for a
    * request it has a filter for; Host asks for the apps this one cannot see first ({@link #isPicker}). On a device
@@ -220,6 +235,16 @@ final class InstallState {
       files.addDataType("*/*");
       files.setPriority(-1);
       spm.addIntentFilterForActivity(cn, files);
+      android.content.IntentFilter save = new android.content.IntentFilter(android.content.Intent.ACTION_CREATE_DOCUMENT);
+      save.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+      save.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+      save.addDataType("*/*");
+      save.setPriority(-1);
+      spm.addIntentFilterForActivity(cn, save);
+      android.content.IntentFilter folder = new android.content.IntentFilter(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE);
+      folder.addCategory(android.content.Intent.CATEGORY_DEFAULT);
+      folder.setPriority(-1);
+      spm.addIntentFilterForActivity(cn, folder);
       android.content.IntentFilter media = new android.content.IntentFilter(android.content.Intent.ACTION_PICK);
       media.addAction(android.provider.MediaStore.ACTION_PICK_IMAGES);
       media.addCategory(android.content.Intent.CATEGORY_DEFAULT);
@@ -262,8 +287,7 @@ final class InstallState {
    * WebView.getCurrentWebViewPackage() (the framework's own is null until a WebView package is loaded) and then from
    * getPackageInfo; both had nothing, and an app whose startup did not catch the NameNotFoundException stopped there
    * (issue 874). The update service names this package too, for code that asks it before the first WebView. Only the
-   * package: none of its code runs, and a page is drawn by the engine of dev.apksim.web, whose own version is in the
-   * user agent.
+   * package: none of its code runs, and a page is drawn by the engine WebViews.webKit chooses.
    */
   private static void standInWebView(Application app) {
     try {
@@ -274,7 +298,7 @@ final class InstallState {
       } catch (android.content.pm.PackageManager.NameNotFoundException e) {
         pi = new android.content.pm.PackageInfo();
         pi.packageName = WEBVIEW;
-        pi.versionName = "130.0.6723.102";
+        pi.versionName = dev.apksim.webview.Mac.CHROMIUM;  // a constant: loads nothing
         pi.setLongVersionCode(672310233L);
         pi.applicationInfo = new android.content.pm.ApplicationInfo();
         pi.applicationInfo.packageName = WEBVIEW;
@@ -287,9 +311,8 @@ final class InstallState {
         org.robolectric.Shadows.shadowOf(pm).addPackage(pi);
         pi = pm.getPackageInfo(WEBVIEW, 0);
       }
-      dev.apksim.web.WebShadows.ShadowSimWebView.setCurrentWebViewPackage(pi);
       org.robolectric.shadows.ShadowServiceManager.addBinderService("webviewupdate",
-          android.webkit.IWebViewUpdateService.class, new WebViewUpdateService(pi));
+          android.webkit.IWebViewUpdateService.class, new WebViewUpdateService(app, pi));
     } catch (Exception | Error e) {
       System.err.println("[apksim] stand-in WebView: " + e);
     }
@@ -333,6 +356,7 @@ final class InstallState {
       var runtime = granted(system, pkg, true);
       runtime.removeAll(granted(system, pkg, false));
       for (String change : changes.split(",")) {
+        if (change.equals("+*")) permissions.addAll(runtime);  // an update's `adb install -g` (Updates)
         if (change.length() < 2 || !runtime.contains(change.substring(1))) continue;
         if (change.startsWith("+")) permissions.add(change.substring(1));
         else if (change.startsWith("-")) permissions.remove(change.substring(1));

@@ -10,7 +10,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   upgrade: only `scripts/crossapp-check.py` (ci-smoke's device leg) would catch a break. ShadowParcel stores a file
   descriptor as its int, so a bare descriptor cannot cross (the other app reads null). `RemoteFds` subclasses `ShadowParcelFileDescriptor`
   (running instances; SimRunner adds it) and reads its private `file`, `origFile`, `origMode`, `lazyFileId`,
-  `fileIdPledgedOnClose`, `filesInTransitById` and `NEXT_FILE_ID`, and for `LocalSockets.ShadowSimParcelFileDescriptor`
+  `filesInTransitById` and `NEXT_FILE_ID`, and for `LocalSockets.ShadowSimParcelFileDescriptor`
   `closed`, `handler` and `onCloseListener`: the same rule applies to them (`DescriptorOwnershipTest` reads those).
 - ART's own methods of `java.io.FileDescriptor` (`getInt$`, `setInt$`, `release$`, `getOwnerId$`, `setOwnerId$`,
   `isSocket$`, `cloneForFork`), which the JDK's class lacks on the Mac and Linux alike. Robolectric's instrumentation
@@ -23,7 +23,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   the object is collected. `release$` alone leaves that cleanup behind, and the caller's number would be closed under it at
   some later collection, so `Descriptors.take` goes through `FileDescriptor.set(-1)`, which drops it. `adoptFd` and
   `fromFd` register one (`owning`), so close, and the collector, close the number; before, nothing did, and `getFd`
-  and `getStatSize` threw on them. A Parcel that holds the file keeps a duplicate when its writer detaches.
+  and `getStatSize` threw on them.
   Both `dup`s are `fcntl(F_DUPFD_CLOEXEC)`: the copy shares the open file and its offset and closes on its own.
   Robolectric's opened the path again (at offset 0, truncating again, failing once unlinked), returned a wrapper that
   closed the original with it when it knew no path (ContentResolver's, one read from a Parcel), and for a
@@ -39,12 +39,18 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `dup2` onto a number in use is EBUSY unless the app was told of that number (`getFd`, `detachFd`, `adoptFd`, `fcntlInt`, an earlier `dup2`: `Descriptors.told`): the others are
   mostly the JVM's jars and apksim's own files and sockets, and a device's `dup2` closes whatever is there. So a number only native code knows is refused too; onto 1 and 2 it does nothing (native.md).
   Who keeps the file once its sender closes it has a descriptor of its own: `ShadowSimParcel` writes the number of a duplicate, closed with the
-  Parcel's data (recycle, a smaller data size; an `appendFrom` shares it), and gives each reader another; a `ParcelFileDescriptor` made from a descriptor puts a duplicate
-  in Robolectric's transit (its reader threw before), which is closed again when the Parcel goes to another app (`RemoteFds.NONE`; that app gets one it cannot read). `SharedMemory` closes its number with a cleaner of its own, so its constructor
+  Parcel's data (recycle, a smaller data size; an `appendFrom` shares it), and gives each reader another; a `ParcelFileDescriptor` puts a duplicate
+  in Robolectric's transit (its reader threw before, for one with a file until the writer closed its own), which is closed again when the Parcel goes to another app (that app opens a file by its path, and gets one it cannot read for one made from a descriptor: `RemoteFds.NONE`). `SharedMemory` closes its number with a cleaner of its own, so its constructor
   takes the JDK's cleanup off the descriptor it is given.
+  `ParcelFileDescriptor.createPipe` and `createReliablePipe` make a pipe of the host's (`RemoteFds.pipe`). Robolectric's was a file both
+  ends had open, so a read that caught up with the writer, or came first, answered the end of the content: a service
+  or provider that answers with a stream it is still writing was cut short. Beside other apps (`SystemLink.linked`) it
+  is still a file, because RemoteFds hands a file over by its path. Not done: the message of a `closeWithError` does not reach the other end;
+  a thread that waits in a read of a pipe is not woken when another thread closes the reading end (a device throws InterruptedIOException there), only when the last writer closes;
+  a `ParcelFileDescriptor`'s duplicate in a Parcel nobody reads stays open, so the reader of a pipe whose writing end is in one waits;
+  two read from the same place in one Parcel, or read after one was written twice with neither copy read yet, share a duplicate, so closing one unused closes the other's.
   A non-blocking descriptor with nothing to read or no room is EAGAIN (0, which is the end of a file); `sendfile` and `splice` stop there, with what had no room still in the input. `OsDescriptorsTest`; its last test has eight threads open, share and
-  close at once. Not done: sockets (`Os.socket`), `Os.poll` of a pipe, fdsan's tags, `Parcel.hasFileDescriptors`; `Os.close` of a `ParcelFileDescriptor`'s own descriptor between its
-  `writeToParcel` and its `close` takes the reader's file, as Robolectric hands over the file itself then; on a Mac `fcntl` has only the
+  close at once. Not done: sockets (`Os.socket`), `Os.poll` of a pipe, fdsan's tags, `Parcel.hasFileDescriptors`; on a Mac `fcntl` has only the
   commands to duplicate and to get and set flags. A number closed behind its owner's back (by native code, or through a second FileDescriptor of the
   same number) is closed again when the owner is collected, where ART's FileDescriptor is no owner.
 - `org.robolectric.internal.bytecode.InvokeDynamicSupport` and `ShadowInvalidator` (apksim's copies, ahead of
@@ -60,10 +66,10 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   "Class.method(desc)"); every other site is bound as before. `gaps` (control, `adb shell apksim gaps`, `executeShellCommand("apksim gaps")`)
   lists them, most called first, one per line (joined `; `); `Exits.log` (every exit, crashes too) adds `[apksim] gaps: N unshadowed
   framework natives called: A xN, ... (apksim gaps)` when N > 0; `AppInfo.load` resets the counts per launch.
-  The baseline (`runtime/src/main/resources/dev/apksim/gaps-baseline.txt`, sorted `Class.method(desc)`): 85 natives
+  The baseline (`runtime/src/main/resources/dev/apksim/gaps-baseline.txt`, sorted `Class.method(desc)`): 87 natives
   that are harmless as defaults (Trace, Binder, Parcel fds, Perfetto, VMRuntime (`setHiddenApiExemptions` among them: Media3's
   player calls it at startup; `CompatChangeTest.hiddenApiExemptionsIsNotAGap`), SurfaceControl, BLASTBufferQueue,
-  MotionEvent, input channels, XmlBlock flag info, OsConstantsHolder, finalizers), taken from the test app's session
+  MotionEvent, input channels, XmlBlock flag info, OsConstantsHolder, finalizers, FileObserver's own thread, which ends at once as Robolectric's shadow watches instead), taken from the test app's session
   over the bottom tabs and ~30 `apksim://` screens
   (`--camera fake`, warm and cold: the same set). They are bound as if not gaps, with no counter (`Trace.nativeIsTagEnabled`
   was ~5,000 counted calls), parsed by `Gaps.preload` (standby warm-up, Main's ahead thread). `gaps` lists the others and
@@ -95,6 +101,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     kept in the file's permission bits, which native code reads and writes too (native.md "Shared memory"), so a Parcel's copy, a
     duplicate and native code's descriptor have it, as they have the size, which is the file's; the map is of the descriptor's file:
     Robolectric went by the number, which is another file's after a close. Not done: a memory sent to another app, PROT_EXEC and PROT_NONE of the map itself.
+  - `CursorWindow.nativeWriteToParcel` and `nativeCreateFromParcel` (`ShadowSimCursorWindow`, #1026): these two were bound to the
+    framework's own code, which takes the Java Parcel for a native one, so the first `writeToParcel` ended the process with SIGSEGV.
+    The Parcel now holds the cells and the reader gets a copy (`FrameworkNativesTest.aCursorWindowGoesThroughAParcel`). A device
+    shares the memory, so the reader cannot write to it and a window of any size crosses. Here the cells take room in the Parcel,
+    and between two apps they count against the 16 MB a `RemoteBinders` frame may have. A window with rows does not say how many
+    columns it has, so one read past the last is tried, and the framework may log it ("Failed to read row 0, column 6"): harmless.
   - `libcore.io.Linux.chown`, with `lchown` and `fchown` (`FileAttributes`): the app's own uid, its own, cache, shared and user
     groups and -1 succeed and change nothing, any other id is EPERM, a missing file ENOENT; before, all succeeded.
     ContextImpl asks for the cache group as it makes the cache folders. Not done: groups a permission gives (inet), and a file of the host's
@@ -172,11 +184,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
     leaves this line and the next kind's out, not the one after the exit line.
   - The first real use in a run of a subsystem with only a silent stand-in, one line (`KnownGaps.used`): a WebView page
     where there is no engine for it (browser.md "WebView"; `loadUrl`, `loadData`, `loadDataWithBaseURL`, `postUrl`,
-    `evaluateJavascript`; not a first `about:blank`, nor creating the view),
+    `evaluateJavascript`; not a first `about:blank`, nor creating the view); with the Mac's WebKit, `webview-network`,
+    `webview-input` and `webview-dialogs` instead (webview.md),
     `SmsManager.sendTextMessage`/`sendMultipartTextMessage`, `MediaRecorder.start` with audio (now writes silence, issue 940). Each was first seen to do nothing
     and say nothing on `testapks/gaps-fixture`. Left out, not tried there: `AudioRecord`
     (Robolectric's shadow is final, so it needs another way in), `SpeechRecognizer`, classic Bluetooth sockets, the legacy
-    camera, data and multimedia messages. A new entry needs a `missing` row in `subsystem-audit.py`'s STATUS.
+    camera, data and multimedia messages. A new entry needs a `missing` row (`partial` where only a part is) in `subsystem-audit.py`'s STATUS.
 
   The state is in system properties: `AppInfo` runs outside the sandbox, the shadows inside it, each with its own copy of
   the class. In a test run the lines come once per process, whatever the test; `serve` and `beam` sessions have them in
@@ -528,8 +541,43 @@ not give (Xerces counts columns differently, words its errors differently and op
   Expat 2.5.0, 2.6.1, 2.6.4 and 2.7.3, so its columns and messages are not one version's. And, by hand on a plain JVM with the framework's classes, 200,000 documents (cut short, bytes
   changed, five encodings, namespaces on and off, resolvers, handlers that throw or parse again) gave the same events
   and errors as AOSP's file over the same Expat, 50,000 of them under AddressSanitizer. Not compared with a device.
-- Not done: `javax.xml.parsers`, which gives the JDK's parsers, not Android's: they open external DTDs and entities
-  (issue 1169).
+
+`javax.xml.parsers`' two factories are Android's too, for app code and for the framework's own (issue 1169). libcore's
+`SAXParserFactory` and `DocumentBuilderFactory` make `org.apache.harmony.xml.parsers`' classes, whatever the system
+properties and `META-INF/services` say; the class loaded here is the JDK's, whose Xerces opened a document's external DTD
+(a request, and an exception when it was not there) and put an external entity's file into the text. The framework jar has
+Android's: SAX over `ExpatParser`, DOM over KXmlParser and `org.apache.harmony.xml.dom`. Neither opens anything by itself.
+
+- `dev.apksim.AndroidXml` makes them. The translator sends the calls there (`MethodTranslator.XML_HOOKS`: SAX's
+  `newInstance()`, DOM's and its three siblings of API 37), `JniNames.method` the same by reflection, and `FrameworkFlattener`
+  the framework's own calls (Passpoint and entitlement documents, certificates). Not system properties: apksim parses in
+  the same JVM (`Packages`, `SystemLink`, `Instrument`) and the JDK looks the factories up itself. Both keep the JDK's parsers.
+  `SAXParserFactory` has no `newNSInstance()` and the like on Android (API 37.2); `javap -cp android.jar` shows the JDK's
+  class, which has them: unpack the class file to see Android's.
+- What Android refuses is refused, by its own code: `disallow-doctype-decl`, secure processing (`SAXNotRecognizedException`,
+  `ParserConfigurationException`), attributes, validating parsers. `setXIncludeAware(false)` throws on Android and not in the
+  JDK's base class, which these classes extend here: the flattener adds the override.
+- `javax.xml.transform` and `javax.xml.xpath` are still the JDK's, over Android's DOM, and that needed help in two places.
+  Android's DOM takes nodes of its own classes only (`importNode` casts, `adoptNode` answers null), and the JDK makes Xerces
+  documents. So a `DOMResult` without a node gets an empty Android document, as Android's own Xalan begins, and XPath over
+  an `InputSource` parses it with Android's parser. And the JDK's `SAX2DOM` passes `""` for no namespace, which Xerces made null and
+  Android's DOM keeps (`getElementsByTagNameNS(null, ..)` then finds nothing): the transformer writes SAX events to
+  `AndroidXml.DomFiller` instead, which makes it null as Xalan's `DOMBuilder` does. CDATA sections become text there, as with
+  `SAX2DOM` (Xalan keeps them): the JDK reports a section's end only at the next tag, so text after it would land in it.
+  All this only for the JDK's classes, not for a transformer or XPath the app brought.
+- Android's DOM is stricter or poorer than Xerces in ways an app meets on a device too: a Document is not cloned
+  (`NOT_SUPPORTED_ERR`), an internal entity stays an `EntityReference` without children, `compareDocumentPosition` is unsupported. A
+  parser from a SAX factory that was told nothing is namespace-aware. A transformer without a stylesheet refuses a
+  `SAXSource` over a namespace-aware `ExpatReader`: Xalan and the JDK both ask it for `namespace-prefixes` as well.
+- Checked: `JavaxXmlTest` (expected values read in AOSP's source, not a device's). `translate-all.java` before and after over
+  the test app and 13 corpus apps that name these classes: only classes that call them changed, 27 of 210,000. AntennaPod
+  reads a feed whose DTD is not there, with no request for it.
+- Not done: `XMLReaderFactory`, which gives the JDK's Xerces reader (AOSP's throws unless `org.xml.sax.driver` or a
+  service names one), and a `StreamSource` read by a transformer: these still open external DTDs and entities.
+  `SchemaFactory` works here, where AOSP finds none and throws.
+  `newInstance(String, ClassLoader)` is the JDK's and finds its internal classes. A method handle on a factory gets the
+  JDK's. With `APKSIM_FLAT_FRAMEWORK=0` the framework's own calls and `setXIncludeAware(false)` would be the JDK's and
+  SAX would lack its natives; no app starts in that mode now (`MessageQueue`'s initializer fails before the app's code).
 
 A probe of 2026-12-21 found no other public API that still fails so. The time zone module's files were such a case,
 now answered (`android.text.format.Time` threw a
@@ -628,8 +676,8 @@ first call on the manager then crashed. The answers below were compared with an 
 - Additional device-probe shadows: `LocalSockets.ShadowSimOs` / `ShadowSimParcelFileDescriptor` / `ShadowSimLinux`
   implement real fd `lseek`, `ftruncate`, `fsync`, `fdatasync`, `read`/`write`/`pread`/`pwrite` (`OsLinuxFdTest`), and who
   owns a descriptor (`DescriptorOwnershipTest`; "ART's own methods of `java.io.FileDescriptor`" above);
-  `ShadowSimInputMethodManager` lists a default `en_US` system keyboard subtype, focused-window `isActive` and
-  `isAcceptingText` for a focused text editor, and `ShadowSimActivity.getCurrentFocus` is the window's focused view
+  `ShadowSimInputMethodManager` lists a default `en_US` system keyboard subtype and runs the client's half of an input
+  method's session ("The served view" below), and `ShadowSimActivity.getCurrentFocus` is the window's focused view
   (`InputMethodManagerTest`); `ShadowSimInputManagerGlobal` exposes a virtual keyboard (`-1`) and touchscreen (`1`)
   with display motion ranges matching `Host` touch `MotionEvent` device IDs (`InputDeviceTest`); and
   `ShadowSimTelephony` (`TelephonyManager`, `TelecomManager`), `ShadowAnnouncedSmsManager.getSubscriptionId`, and a
@@ -640,3 +688,13 @@ first call on the manager then crashed. The answers below were compared with an 
   `getDataNetworkType` also accepts READ_BASIC_PHONE_STATE, `getCallState` needs no permission below target 31,
   `getPhoneAccount` wants READ_PHONE_NUMBERS from target 31, and `placeCall` accepts CALL_PHONE or MANAGE_OWN_CALLS.
   The flags are applied when a telephony shadow first loads, not at install.
+- *The served view* (`ShadowSimInputMethodManager`): Robolectric cut `startInputInner` and `restartInput` out of
+  InputMethodManager, so the framework tracked which view has the input focus and never asked it for an InputConnection:
+  `isAcceptingText()` was always false, `isActive(View)` a guess from the window's focus. Both run now, and `isActive`
+  is the framework's: the view that gains the focus is asked for a connection (`onCreateInputConnection`), which stays open until the next
+  one (another view or window with the focus, `restartInput`), the view leaving its window, or the window going, when it gets
+  `closeConnection`. A key leaves it alone. The service they report to is still Robolectric's stub, so no input method is
+  bound: nothing calls the connection but `Host.commitText`. `InputConnectionTest` has it for an editor that says
+  nothing through `onCheckIsTextEditor` (as Flutter's view), a dialog's field and a view that goes.
+  *Not as a device*: `showSoftInput` answers true, and counts the keyboard as asked for, for a view that is not served; View's
+  `onInputConnectionOpenedInternal`, which a bound input method leads to, is not called (EditText uses it for pictures an input method inserts).

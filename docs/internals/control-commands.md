@@ -30,10 +30,12 @@ last call, then what reached the screen per display vsync, GPU fallbacks by reas
 `audio [on|mute]` (sound or silence now, open AudioTracks included; off is launch only) and `video [on|blank]` (next codec),
 `maxfps [N]` (frame rate cap, 1-120; see media.md "Per-instance costs"), `animscale N` (animation speed, any time),
 `vsync [PERIOD_US SHIFT_US|off]` (pace to a viewer's display: see `Host`).
-`tap-text TEXT` (a tap at the centre of the first element showing or described by TEXT: `tapped X,Y` or `not found: TEXT`) and
+`tap-text TEXT` (a tap at the centre of the first element showing or described by TEXT, whatever the letters' case: `tapped X,Y` or `not found: TEXT`; the whole text or
+description first, wherever it is on the screen, then a whole line of one (a Flutter bottom tab is "Send", line break, "Tab 2 of 3"), then a field's hint, which
+is all an empty Flutter field has; never a part of a line: `Nodes.centreOf`, `ui-inspect-check.py` on `apksim://labels`) and
 `autofill [on|off|fill FIELDS]` (`Autofill`: the saved sign-in's state, or a sign-in handed over as URL-encoded
 `Label=value&...&submit=Button`, logged by length only; media.md "Video", at its end): serve and beam tabs may send both.
-`gaps` (`Gaps`, see robolectric-overrides.md): framework natives with no shadow that this process called, outside the baseline of harmless ones; then `known gap: ...` per known gap this run met (`KnownGaps`: the manifest's ignored declarations, WebView pages without an engine, SMS, MediaRecorder).
+`gaps` (`Gaps`, see robolectric-overrides.md): framework natives with no shadow that this process called, outside the baseline of harmless ones; then `known gap: ...` per known gap this run met (`KnownGaps`: the manifest's ignored declarations, WebView pages without an engine or what they lack, SMS, MediaRecorder).
 `gaps services [on|off|all|reset]` (`ServiceReport`, robolectric-overrides.md "The service report"): per system service, the calls the app made on its manager and who answered, with the answers that look like a default; `on` starts counting (off by default).
 `profile [save|startup|counts FILE]` (`ProfileRecorder`; with `--record-profile FILE`): the Baseline Profile being recorded, docs/baseline-profile.md "Commands"; one of the commands the ANR watchdog takes for Host's own work.
 `trace [status | start [FILE] [--samples [MS]] | stop [FILE]]` (`trace/PerfettoTracer`; also `--trace FILE [--trace-samples]`): starts/stops in-process Perfetto tracing (`android.os.Trace`, `com.android.internal.dev.perfetto.sdk.PerfettoTrace`, native `ATrace_*`, `Host`/`HwRenderer` spans, optional runnable-thread stack samples) and writes a `.perfetto-trace` protobuf (recording.md); host-owned in `Watchdog`.
@@ -111,14 +113,42 @@ A failed save or relaunch returns a previously visible task to the foreground. A
 Other controls include `debug layout on|off|toggle` (Show layout bounds, Views and Compose; minified
 Compose apps need a `recreate`), `a11y [show]` (unlabeled controls, touch targets under 48 dp), `pick FILE...|cancel`
 (answers a document/photo picker). Activities started for a result now get one (`ActivityResults`): an in-app
-activity's setResult when it finishes; OPEN_DOCUMENT/GET_CONTENT/PICK/PICK_IMAGES open the Mac file panel (sheet;
-headless: `pick`) and return `content://dev.apksim.files/N/NAME` (`PickedFiles`: name, size, stream); anything else
+activity's setResult when it finishes (to the one that asked, also when either was recreated meanwhile: a request is kept by `ActivityController`, not by instance); OPEN_DOCUMENT/GET_CONTENT/PICK/PICK_IMAGES open the Mac file panel (sheet;
+headless: `pick`) and return `content://dev.apksim.files/N/NAME` (`PickedFiles`: name, size, stream); ACTION_OPEN_DOCUMENT_TREE (a folder)
+and ACTION_CREATE_DOCUMENT (saving a file) are chosen on the device's own storage, below; anything else
 leaving the app answers RESULT_CANCELED. They resolve to a stand-in for the system's documents app (`InstallState.standInPicker`), as
-libraries ask before they open one (Flutter's file_picker: "Can't find a valid activity to handle the request"; `PickerDiscoveryTest`). A pick from the images or videos resolves with a type or by MediaStore's collection alone (Robolectric's PackageManager does not ask the provider for its type). ACTION_CREATE_DOCUMENT (saving a file)
-and ACTION_OPEN_DOCUMENT_TREE (a folder) are not done, and resolve to nothing. The stand-in is a system package named Files and comes last (priority -1; a
+libraries ask before they open one (Flutter's file_picker: "Can't find a valid activity to handle the request"; `PickerDiscoveryTest`). A pick from the images or videos resolves with a type or by MediaStore's collection alone (Robolectric's PackageManager does not ask the provider for its type). The stand-in is a system package named Files and comes last (priority -1; a
 device's has 100, and offers the others' pickers inside it): the app's own picker for the type opens before it, then another app's under `apksim os`, also
 one its PackageManager does not show (`Host.updateActivityStack`; `crossapp-check.py`), and only then the file panel. The launcher sandbox blocks ~/Documents and ~/Desktop, so pick from
-Downloads. ACTION_SEND (and choosers) go to the Mac share menu and the log.
+Downloads. ACTION_SEND (and choosers) go to the Mac share menu and the log, also when started for a result, which is then RESULT_CANCELED as a
+device's chooser answers.
+A folder or a place to save (`DocumentChooser`, `DeviceDocuments` in storage-and-device.md): a dialog over the activity that asked, with the
+folders of /sdcard (it opens where EXTRA_INITIAL_URI says, else in Download for a file and at the top for a folder), "New folder", a name field for a file, and "Use this folder" or "Save". The app's own framework draws it, so every kind of run
+has a way to answer (a window, headless with `tap-text`, serve and beam, whose tabs may not send `pick`), and no Mac panel, native code or sandbox
+rule is needed: a Mac panel could only refuse every folder outside the instance's data. Nothing outside /sdcard can be chosen. `pick` answers it too and closes the
+dialog. It takes the rest of the line as one path, with its spaces, two in a row as one (a path of the file kinds still ends at a space), under /sdcard, /storage/emulated/0, /storage/self/primary or /mnt/sdcard:
+- a folder: `pick /sdcard/My Trips`, made if it is not there; `pick` alone is an error;
+- a file: `pick` saves the suggested name (EXTRA_TITLE) in Download, numbered if it is taken (`a (1).pdf`); `pick /sdcard/Documents/` the same in that
+  folder (a slash at the end, or a folder that is there); `pick /sdcard/Documents/a.pdf` that file, the one that is there if there is one, as a device
+  answers after "replace?". The name gets the extension of the type asked for if it has another, as a device's.
+
+An answer that cannot be is `error: ... (still waiting ...)`, makes nothing, and leaves the request open: a path elsewhere, a folder that cannot be made, and what Android
+refuses: as a tree /sdcard itself, Download and Android for a targetSdk of 30 or more (from AOSP's sources, not compared with a device), and Android/data, Android/obb and Android/sandbox for either. While one request waits, another picker is
+answered RESULT_CANCELED, as before. A picker's answer goes to the activity's new instance when it was recreated meanwhile (a rotation; the file kinds too, whose answer was lost),
+and the dialog moves there with its folder and name. One whose activity is gone for good is closed with a line in the log (finished, `restart`; also `process-death`, where a device answers the restored activity: not done).
+Not done: `pick` and the chooser in a test run (a test answers with an ActivityMonitor or Espresso-Intents, as for the other pickers). `DocumentsTest`, `PickerDiscoveryTest`, `apksim://documents` in `ci-smoke.sh`.
+
+Permission requests (`Permissions`; `permission`, `--permissions`, the window's sheet) are noticed where they leave the app:
+`Activity.requestPermissions` and a framework `android.app.Fragment`'s (flutter_webrtc and older SDKs ask from one with no
+view) both start the system's permission screen for a result, under the name `@android:requestPermissions:` plus the
+fragment's `mWho` (`ShadowSimInstrumentation.execStartActivity`), and the answer goes back through
+`Activity.dispatchActivityResult` with that name, as from the system. Before, the last `Activity.requestPermissions` of the top
+activity was read, which a Fragment's request never calls: `permission` said "waiting: none" and the app waited for ever.
+Requests are asked one at a time, in order. One is kept by its activity's controller, so after `recreate` (or a rotation) and
+`process-death` the new instance hears the answer; the old one did, and the new one, whose saved state says a request is
+under way, could never ask again. `restart` drops what waits. An activity or fragment gone for good hears nothing, but
+the permission is granted or denied, as on a device. `scripts/permission-request-check.py` on the test app's
+`apksim://permissions`; a request in a test run: instrumentation-tests.md.
 Background work (`BackgroundWork`): started services run (and stop on stopSelf), JobScheduler jobs run once their
 delay passes (charging/idle ones wait for `jobs run ID`; WorkManager rides on this), in a JobService or in any service
 whose onBind answers with a JobServiceEngine's binder (JobIntentService), and take the work enqueued for them with
@@ -201,10 +231,30 @@ always assigned (`sAlwaysAssignFocus`, targetSdk below 28), and in a warm launch
 so every warm launch gave the first text field focus at launch and whenever a window gained focus with none (a resume,
 a recreation; Compose then scrolled to it), which a cold launch never showed. The command alone reports the mode, "focus
 always assigned" when that flag is set, and per window `touch|keys`, the window focus and the focused view's class; in
-test runs through `executeShellCommand("apksim touchmode")`. Test runs get the starting mode only (Robolectric's
-injection does not leave touch mode on keys). `-Dapksim.touchMode=false` leaves all of it as before (launches cold).
+test runs through `executeShellCommand("apksim touchmode")`. `-Dapksim.touchMode=false` leaves all of it as before
+(launches cold).
 `TouchModeTest`, `ci-smoke.sh` (the Linux image starts no standby unless asked, so the warm case is checked by hand: launch twice,
 `restart apksim://composeapp/trips`, `touchmode` must show no `focus=`).
+Test runs follow it too: a window's own switch (ViewRootImpl.ensureTouchMode: View.requestFocusFromTouch, Compose's
+requestInputMode(Keyboard), a key or touch through its input stages) is the display's (`ShadowSimViewRootImpl`, which
+calls `TouchMode.windowSwitched`; a device's ViewRootImpl tells the window manager, whose call Robolectric's stand-in
+drops, so a dialog opened after the app left touch mode started in it again). Input a test injects reaches a root view
+past ViewRootImpl's input stages (Robolectric's ShadowUiAutomation, behind UiAutomation.injectInputEvent, UiDevice and
+Espresso's LocalUiController), so the roots switch first (`TouchMode.atWindow` from the DecorView's and
+PopupWindow$PopupDecorView's dispatchTouchEvent/dispatchKeyEvent, and from `ShadowSimUiAutomation.injectInputEvent` for
+any window, keys to `Host.keyTarget`'s). The roots switch in test runs only: a running instance's input has switched in
+Host's own dispatch, and an app that calls its decor view's dispatchKeyEvent itself switches nothing, as on a device.
+In a test run the roots cannot tell who calls them: a test that calls a decor view's dispatchKeyEvent or
+dispatchTouchEvent itself switches the mode, and a key may be used up by that, where a device would do neither.
+`Instrumentation.setInTouchMode` (and resetInTouchMode) tells the open windows as API 36 does (Robolectric's set only the answer for later windows). A window added but not laid out yet when the mode changes (a popup
+shown, then a key at once) takes the new mode at its first traversal: `force` goes over WindowManagerGlobal's
+ViewRootImpls, not the root views (whose AttachInfo, and so getViewRootImpl, comes only with that traversal), and sets
+each one's `mAddedTouchMode`, which the first traversal applies. A test run's next test starts in the mode the last one
+left (`TouchMode.start`; a device keeps it across tests and `am instrument` runs: checked on API 31 ATD and 36
+emulators, which start a fresh boot in touch mode). `TouchModeInputTest` (9; all pass on both emulators, with one test
+and one assertion gated to API 36: on API 31 setInTouchMode and a key reached only the focused window at once).
+An arrow or Tab no view takes moves the focus (issue 1221), through ViewRootImpl's own `performFocusNavigation`, which the
+direct dispatch also bypassed. Test runs do not move the focus yet. `scripts/focus-check.py` on `testapks/focus-fixture`.
 `screenreader [on|off|status|next|previous|first|last|focus|activate|traversal|log [N|clear]|outline on|off]` (`ScreenReader`,
 issue 805): an opt-in screen reader for testing accessibility without a device. `on` makes AccessibilityManager report what it
 does under TalkBack (`isEnabled`, `isTouchExplorationEnabled`, one enabled spoken-feedback service, state and touch-exploration
@@ -252,7 +302,7 @@ rotation rate that stays; `shake` adds a decaying 8 Hz burst to the acceleromete
 the emulator's: light 0, proximity 1 (far, its range), pressure 1013.25, humidity 0, temperature 20 (the emulator
 reports -1e28). A sensor that needs a permission (heart rate: BODY_SENSORS; step sensors: ACTIVITY_RECOGNITION,
 which binds only apps targeting 29 and up) returns false from registerListener without it, as the sensor service
-refuses. `sensor NAME off` makes getDefaultSensor return null and stops that sensor's events. Test runs: `reset()` at
+refuses. `sensor NAME off` makes getDefaultSensor return null and stops that sensor's events. A value for a sensor the kind of device never has (a heart rate on a phone) answers `error: this device has no heart-rate sensor`, as does its `on` and `off`, and is not kept (`--sensor` logs it); one for a sensor that is off is kept and says `(the sensor is off)`. Test runs: `reset()` at
 each setup, `executeShellCommand("apksim sensor ...")` as `thermal`; events follow the handler looper's clock, which in
 a default test run is simulated, so a test that does not move it sees each registration's first event only, and a continuous sensor there also delivers at most one event per period of real time (Robolectric's unpaused Choreographer moves the clock 15 ms a frame, so a main-looper listener updating a view per event made each frame bring the next event due inside one `idle()` and the first Espresso check hung: `SensorsTest.zz_...`); waiting on
 the main thread with a `CountDownLatch` (clock following real time) or `idleFor` delivers them, and
@@ -300,7 +350,8 @@ keys, skipping `FLAG_ALT_FOCUSABLE_IM` too. A plain confirmation alert takes key
 with the editor below it. A resize updates both the IME frame and the keyboard drawn by the Mac window. On `apksim://dialogs?ime=1`, open the editor and check its visible frame, then press Back
 to hide the keyboard and again to close the editor. The visible frame underneath should return to its previous height.
 `rotary N [COUNT [INTERVAL_MS]]` (the crown, `SOURCE_ROTARY_ENCODER`/`AXIS_SCROLL`; the wheel sends it on a watch device).
-Each repeat is a separate event at display centre, at least 20 ms apart by default.
+Each repeat is a separate event at display centre, at least 20 ms apart by default. The window's own input waits behind the
+turns, so a command whose turns take over two minutes is refused.
 On a watch, `ShadowSimInputManagerGlobal` lists the encoder with an `AXIS_SCROLL` range. `Host.dispatchWheel`
 sets both the event ID and Robolectric's separate device reference. `apksim://rotary` checks both directions
 and the framework scroll factors across device switches in `ci-smoke.sh`.
@@ -309,7 +360,8 @@ ambient mode through `com.google.android.wearable.compat.WearableActivityControl
 library, which androidx.wear.ambient finds; never entered unless asked). `burnin` and `lowbit` are what the display asks of an
 ambient screen (`EXTRA_BURN_IN_PROTECTION`, `EXTRA_LOWBIT_AMBIENT`, `ConfigurationDetails`; Wear Compose's
 `isBurnInProtectionRequired` and `isLowBitAmbientSupported`): told once, as a screen enters, so changing them needs `ambient
-off` first. apksim itself neither shifts the pixels nor drops colours. On watches, Wear Compose's
+off` first (an activity paused through that leaves ambient and enters again as it resumes). `wear-check.sh` drives both
+ways of asking on `testapks/wearapp`. apksim itself neither shifts the pixels nor drops colours. On watches, Wear Compose's
 `rememberAmbientModeManager()` obtains `AmbientManager` through `com.google.wear.Sdk` (`getWearManager`, `hasApiFeature`
 and `isApiVersionAtLeast` returning false, `VERSION_CODES.lookup` returning null, `VERSION.WEAR_SDK_INT`/`RELEASE` 0,
 `VERSION.isIncrementalRelease()` false). Its activity controller delegates to the shared library, including resume,
@@ -319,7 +371,9 @@ tests). Only the activity API is implemented (not `Controller.setAmbientSupportL
 or other Wear SDK managers). Transitions are immediate (`onEnterAmbient(..., true)`). The runtime jar precedes APK classes and `ClassCache.keyPart`
 already covers the SDK classes outside `dev/apksim`. `--device watch|watch-small|watch-large`: round
 (qualifier `round`), UI_MODE_TYPE_WATCH, `android.hardware.type.watch`, no bars; `FrameStream.roundMask` clears the corners of
-streamed frames and default `shot` / first-frame `--shot` captures (unless `shot --raw`). Not done: a round mask in the Mac window, tiles and complications.
+streamed frames and default `shot` / first-frame `--shot` captures (unless `shot --raw`). Not done: a round mask in the Mac window, complications.
+`tile [status|list|show COMPONENT|refresh|remove]` (`WearTiles`): a Wear OS tile of the app's, bound and drawn as a watch does; see wear-tiles.md. `show` takes a
+component as `--activity` does and answers at once; `tile` then says `loading`, `shown requests=N renders=N` or `error: WHY`.
 `bars [status on|off|toggle] [nav gesture|buttons|off|toggle]` (`SystemBars`; `buttons`: three-button navigation, a
 48 dp bar as a Pixel's, which Robolectric's THREE_BUTTON_NAVIGATION would make 56 dp on any display taller than 600 dp,
 so apksim gives SystemUi a behaviour of its own (a proxy: bottom, or the side of a phone turned sideways), and
@@ -354,8 +408,35 @@ NoSuchProviderException at its first read, and an app waiting for it showed a sp
 encoder); with a window `.mov` H.264, or `.avi` if the file name says so. Configuration changes recreate activities as on a device (state not in
 `rememberSaveable`/`onSaveInstanceState` resets). A command that throws answers `error: ...` instead of ending the app.
 Every answer is one line (`Control.oneLine`: line breaks become `; `), as every client reads one line per command.
+`checked COMMAND` answers `ok ANSWER` or `failed ANSWER`: the same answer after a word that says how it went, so a client
+need not know the wordings (the JVM client's `run`). It is a word in front of each command and not a mode of the
+connection, so `ctl.py` can send it, and an apksim without it says so (`unknown command: checked`), as does `adb shell apksim checked ...`. `Control.serve` takes
+it off, so the log, the flight recorder and the write lease see the plain command. Where a command finds that it
+failed, it returns `Answers.failed("no window")` instead of `"no window"`: the text is what it was, as scripts match it,
+and `checked` is told. The mark is on that string object and not on its text, so the app's own words (`clipboard`, a
+`sysfs` file) are never taken for a failure, nor is a command whose inner step failed (`rotate` stops a recording there
+may not be); a command that puts a marked answer into a longer one marks that. A command that throws has failed too, and
+one answered later calls `Pending.fail` (`settle`, `wait until`). Input has succeeded once queued, and a status such as
+`none` or `already home` is no failure. `scripts/check-control-failures.py` (CI quick check) reads the source for an
+`error: ` or `usage: ` answer that is not marked; a failure worded another way it cannot see, so word a new one like that.
+`client-check.sh` tries the older wordings (`not found: `, `no activity in `...) on a running app.
+A sub-command nobody knows is a `usage: ` answer in `permission`, `notifications`, `keyboard`, `biometrics`, `jobs`,
+`memory`, `logcat` and `debug layout`, which took it for a status question or for their default, and `location` refuses
+a point outside -90 to 90 and -180 to 180.
 `nodes tree [all]` (every accessibility node with depth, class, id and flags, records split by U+001E: what `scripts/crawl.py`
 hashes and taps),
+*Views that say nothing until asked* (`LateTrees`): Flutter builds its semantics tree only while AccessibilityManager is enabled, so `nodes` had one empty view
+until `screenreader on`. A command that reads the tree (`LateTrees.reads`) first looks for a shown view whose class, not the framework's, overrides
+`getAccessibilityNodeProvider` (R8 renames FlutterView, not that) and answers null: accessibility is then enabled, without a service or touch
+exploration, and the command is held at the head of the queue (`Host.heldQuery`), the loop turning, until the view's
+provider has a first child, or 3 s, once for each class until one of its views has a tree (`apksim://own-nodes?bars=none`: an empty chart was waited for again after each
+`recreate`). The 3 s are the class's, not the view's: an empty chart made and laid out again every 200 ms held the query, and all commands behind it, for good (`bars=churn`), as would one beside a full chart of its class if that ended the wait (`bars=mixed`).
+`wait until` is not held: it asks at each check, as the screen it waits for may come after it (`bars=late`), its timeout runs meanwhile, and nothing counts as absent before the first tree. `wait-tree` does both. A view that throws as it is asked is not waited for: the query meets the exception itself and answers `error:` (`bars=broken`; thrown from the wait, it ended the app). `ui tree` and `at`, answered on the control thread, wait in `Inspect.serve`, and `uiautomator dump` in
+`AdbShell`. *The side effect*: accessibility stays on to the end of the process, the app builds its tree with every frame and may behave as with a
+service connected; stderr and `screenreader status` say so. Observers (recorder, bundles, `settle`) never enable it, nor a test run,
+whose UiAutomation does. An accessibility event moves `ui rev`, whoever enabled accessibility, as such a tree changes without a frame, and with it ends what `ui-tree fast` kept (`bars=renamed`). Robolectric's
+list of every event sent, which nothing empties, is kept in test runs only. `flutter-check.py` `semantics`; `ui-inspect-check.py`
+holds that an app without a view that answers null is not told. *Not done*: `apksim replay --journey` finds no labels in a Flutter app's recording made before a query.
 `nodes` gives each node `role="..."` (`Nodes.Node.role`: the role description Compose sets for a Tab or Switch, else the
 class's simple name, so a Compose node without a role is `View`) and, when it has any, `actions="click,long-click,set-text,scroll"`
 (from its accessibility actions; any scroll direction is `scroll`), after the attributes it had (none renamed: readers
@@ -401,7 +482,24 @@ Enter, Delete, Tab, Back, arrows and anything with `ctrl` or `meta` are shown as
 keeps both clients to it, `scripts/check-control-auth.sh` the instance's line, `adb-check.py --log` a running instance's log;
 both clients end with 1 and name the command on stderr when it gets no answer (`quit` apart, which the end of the connection answers; `scripts/control-senders-check.py`);
 `Host.sendChar` falls back to `InputConnection.commitText` (with UTF-16 surrogate pair
-buffering and `ACTION_MULTIPLE` fallback) for non-ASCII characters.
+buffering and `ACTION_MULTIPLE` fallback) for non-ASCII characters: through the connection InputMethodManager has open to
+the focused view (robolectric-overrides.md "The served view"), else (a dialog in a snapshot run, whose window has no focus)
+through one made for it.
+A view that answers a key later than it takes it needs more (`mayAnswerKeysLate`: it has a connection and does not call itself
+a text editor, `onCheckIsTextEditor`; Flutter's engine asks Dart about each key and gives it to the text field when the answer
+comes). A committed "é" overtook the "h" typed just before it ("héllo" became "éhllo"), so to such a view a run of `type` with any character
+no key types goes through the connection whole, and a commit waits 100 ms after the last key (`key DEL`, then `type é`).
+Pasted text always goes through the connection there, `paste`'s and Cmd+V's: the window posts a paste character by character, so its first letters may be out before one no
+key types is in. The window's characters pass through the script queue one at a time (`Host.nextInput`), to wait as a script's do. `flutter-check.py` `text_pasted`, headless: `scripts/jdi/Paste.java`
+answers `SimWindow.poll` as the window would; Cmd+V in a real window was not tried.
+After Tab or Enter (an arrow or a tap too, in a view with its own `getAccessibilityNodeProvider`) every character waits those 100 ms while the focused view does not call itself a text editor (`focusUnsettled`): the key may
+move the focus, the recorder asks the view what its field is, and on a busy Mac Flutter took 70 ms to say, so the first letter of a password was recorded (`text_recorded`).
+A replay types each character at its recorded time, and commits a run whole as it was (`Replay.runHas`: characters less than 100 ms apart; `text_replayed`: "aébécé..." came out of order in 1 of 2 runs).
+The other way round, a key that types nothing (an arrow, Home, a shortcut) waits those 100 ms after a character or Enter in a view that answers late (`textUnanswered`):
+Dart moved the caret in the text it had, without the letter the engine was still asking about, and that text replaced the engine's. `type ab`, `key ENTER`, `key DPAD_UP` lost the
+line break in 12 of 21 runs in a container with 0.7 to 1.5 CPUs, and CI once lost an "é". Keys that type do not wait for each other, and a tap right after letters lost none in 21 runs.
+A key pressed in the Mac window does not wait (nobody types that fast, and a game's arrows after its letters may not).
+*Not covered*: an app that takes longer than 100 ms to answer a key or to move the focus.
 Who the control channel lets in (`Control.admit`, 2026-11-19): a connection whose first line is an HTTP request
 line is closed unanswered, always: a page in the user's browser can POST to a loopback port, and the lines of its body
 ran as commands (checked: `clipboard set` from a `curl` POST with an Origin header). `--control-token-file FILE`
@@ -412,7 +510,7 @@ sandbox profile lets that one file be read wherever it is, but a warm launch's s
 under ~/.config, ~/Documents or ~/Desktop needs a cold launch). The file's mode is the owner's to keep private, and
 there is no limit on wrong tokens: use a long random one. Any first line shaped `METHOD TARGET HTTP/N` counts as HTTP. Without the option `auth X`
 is answered `ok`, so a client may always send it. `scripts/drive.py` reads `APKSIM_CONTROL_TOKEN_FILE`; `ctl.py`,
-`mcp.py` and serve do not send a token yet (they start instances without one). The JVM client (`client/`, docs/jvm-client.md) always makes one, and reads two launcher lines, `[apksim] control port N` (`--control auto`) and `[apksim] exit N: REASON`: keep their form (`client-check.sh` fails otherwise). `scripts/check-control-auth.sh` (CI,
+`mcp.py` and serve do not send a token yet (they start instances without one). The JVM client (`client/`, docs/jvm-client.md) always makes one, and reads two launcher lines, `[apksim] control port N` (`--control auto`) and `[apksim] exit N: REASON`: keep their form, and that of `stream`'s JPEG frames, which `ApksimFrames` reads (`client-check.sh` fails otherwise). `scripts/check-control-auth.sh` (CI,
 `ControlCheck`). The adb port has no such option.
 
 ## Shared control and agent feedback
