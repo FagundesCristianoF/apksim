@@ -109,9 +109,6 @@ echo "$OTHER" > "$CDS/build.pid"
 was="$(builds)"
 run "a current cache, another build running" 0 "" build "$T/app.apk"
 if [[ "$(builds)" == "$was" ]]; then ok "  and it built nothing"; else bad "  and it was built again"; fi
-exit $fails
-) > "$T/first" 2>&1 & FIRST=$!
-
 kill "$OTHER" 2>/dev/null || true
 rm -rf "$CDS"
 
@@ -125,10 +122,10 @@ chmod +x "$S/runtime/apksim-client"
 asked() {  # WHAT WANT OPTIONS...: what a launch asks for: the two options as handed on, "plain", or "nothing"
   local what="$1" want="$2" got; shift 2
   : > "$T/asked"
-  APKSIM_STANDBY=0 "$I/apksim" --no-defaults --headless "$@" "$T/app.apk" > "$T/out" 2>&1 < /dev/null || true
+  APKSIM_STANDBY=0 "$I/apksim" --no-defaults --headless "$@" "$T/app.apk" > "$OUT" 2>&1 < /dev/null || true
   got="$(sed -n 's/.*--build-apk-aot --background --wait-pid [0-9]* *\(.*\)\/.*/\1/p' "$T/asked" | sed "s#$T##;s# *\$##")"
   if [[ ! -s "$T/asked" ]]; then got=nothing; elif [[ -z "$got" ]]; then got=plain; fi
-  if [[ "$got" == "$want" ]]; then ok "$what: $got"; else bad "$what: $got, not $want: $(cat "$T/out")"; fi
+  if [[ "$got" == "$want" ]]; then ok "$what: $got"; else bad "$what: $got, not $want: $(cat "$OUT")"; fi
 }
 asked "a launch asks for its cache" plain
 asked "a launch with --gles on" "--gles on" --gles on
@@ -153,16 +150,18 @@ for f in testapks/composeapp/app/build/outputs/apk/debug/app-debug.apk work/test
 JDK="$(cat work/jdk.path 2>/dev/null || true)"; [[ -z "$JDK" || "$JDK" == /* ]] || JDK="$PWD/$JDK"
 REAL="$JDK/bin/java"; [[ -x "$REAL" ]] || REAL="$(command -v java || true)"
 if [[ -n "$APK" && -x "$REAL" && -f work/apksim.jar ]]; then
-  mkdir -p "$T/root" "$T/state"
-  printf '#!/bin/bash\necho "$*" > "%s/recorded"; exit 1\n' "$T" > "$T/root/apksim"; chmod +x "$T/root/apksim"
+  mkdir -p "$T/aot-root" "$T/aot-state"
+  printf '#!/bin/bash\necho "$*" > "%s/recorded"; exit 1\n' "$T" > "$T/aot-root/apksim"; chmod +x "$T/aot-root/apksim"
   for on in "" 1; do
-    "$REAL" ${on:+-Dapksim.gles=true -Dapksim.skipLibraries=a,b} -Dapksim.cacheRoot="$T/state/cache" -cp "work/apksim.jar:work/runtime/lib/*" dev.apksim.ApkAot \
-      "$APK" "$T/cds" key "$T/root" "$T/state" stat cp > "$T/out" 2>&1 || true
+    "$REAL" ${on:+-Dapksim.gles=true -Dapksim.skipLibraries=a,b} -Dapksim.cacheRoot="$T/aot-state/cache" -Dapksim.runtime="$PWD/work/runtime" -cp "work/apksim.jar:work/runtime/lib/*" dev.apksim.ApkAot \
+      "$APK" "$T/cds" key "$T/aot-root" "$T/aot-state" stat cp > "$OUT" 2>&1 || true
     got="$(grep -o -- '--gles on --skip-library a,b' "$T/recorded" || true)|$(head -1 "$T/cds/key.failed" 2>/dev/null || true)"
     if [[ "$got" == "${on:+--gles on --skip-library a,b}|stat${on:+ gles skip a,b}" ]]; then ok "ApkAot's launch${on:+ with both}: $got"
-    else bad "ApkAot's launch${on:+ with both}: $got: $(cat "$T/out")"; fi
+    else bad "ApkAot's launch${on:+ with both}: $got: $(cat "$OUT")"; fi
   done
 else echo "skip ApkAot's launch: no built apksim, test app or java here"; fi
+exit $fails
+) > "$T/first" 2>&1 & FIRST=$!
 
 # 2. scripts/train.sh, with a stand-in launcher whose --build-apk-aot ends with the status in the file `status` ----------------
 R="$T/checkout"
