@@ -65,7 +65,8 @@
   scripts/check-sandbox-writes.sh
   scripts/external-binders-check.sh
   ```
-- On upstream sync: in the launcher keep the `apksim-google-accounts.json` rules after the rule that allows the state
+- On upstream sync: a failed answer of `google-account` goes through `Answers.failed` (upstream 1050), or `checked` says ok.
+  In the launcher keep the `apksim-google-accounts.json` rules after the rule that allows the state
   folder, keep an allow naming the same operation as the deny it undoes, and allow none by the file's name alone. An option
   that picks the slot another way needs its case in `SLOT_NAMES` there, or the launch is refused its own accounts and
   given `default`'s. A new way upstream copies, packs or clears a slot (`rg -n '\.device' runtime/src apksim scripts`) must leave the accounts

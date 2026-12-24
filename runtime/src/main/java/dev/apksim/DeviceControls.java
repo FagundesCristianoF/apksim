@@ -1109,7 +1109,7 @@ final class DeviceControls {
         }
         if (a[1].equals("key") && a.length == 3) {
           // window key CODE: a press of a key of the Mac's keyboard (its virtual key code), through the window.
-          return SimWindow.key(Integer.decode(a[2])) ? "ok" : "no window";
+          return SimWindow.key(Integer.decode(a[2])) ? "ok" : Answers.failed("no window");
         }
         if (a[1].equals("float")) {
           int on = a.length != 3 ? -2 : switch (a[2]) {

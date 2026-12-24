@@ -93,6 +93,12 @@ class Instance:
             print(cmd, file=f, flush=True)
             return f.readline().strip()
 
+    def refused(self, *commands):
+        """Each answers an error, and `checked` says that it failed: a script or an agent goes by that word."""
+        for c in commands:
+            answer = self.send("checked google-account " + c)
+            assert answer.startswith("failed error: "), f"{self.name}: {c}: {answer}"
+
     def configure(self, **q):
         self.send("open gsifixture://config?" + urllib.parse.urlencode(q))
         self.wait(r"CONFIG#\d+ OK")
@@ -170,8 +176,7 @@ class Instance:
         self.wait_shown(f"{who}@example.com")
         shown = self.send("nodes")
         assert "Add an" not in shown, f"{self.name}: {label}: {shown}"
-        answer = self.send("google-account add")
-        assert answer.startswith("error: "), f"{self.name}: {label}: {answer}"
+        self.refused("add", "pick nobody@example.com")
         self.choose(who)
         return self.result(label, n, want)
 
@@ -325,6 +330,7 @@ def failures(tmp, idp):
     i.send("google-account cancel")
     i.result("LEGACY", n, r"ApiException\(12501\)")
     assert i.send("google-account list") == "carol@example.com"  # nobody a check refused was kept
+    i.refused("url", "add", "pick carol@example.com", "remove nobody@example.com", "nonsense")
     # A refresh the provider no longer takes: the browser again.
     i.quit()
     i = Instance(tmp, "web-again", "web", "--google-sign-in", str(idp.config))
