@@ -1676,9 +1676,13 @@ final class DeviceControls {
   /** "fr-FR" or "fr": sets the resource qualifier and the JVM default the app's formatting uses. */
   private static void applyLocale(String tag) {
     Locale locale = Locale.forLanguageTag(tag);
-    String q = locale.getLanguage() + (locale.getCountry().isEmpty() ? "" : "-r" + locale.getCountry());
-    overlayQualifiers("+" + q);
+    overlayQualifiers("+" + localeQualifier(locale));
     Locale.setDefault(locale);
+  }
+
+  /** The resource qualifier of a locale: "pt" or "pt-rBR". */
+  static String localeQualifier(Locale locale) {
+    return locale.getLanguage() + (locale.getCountry().isEmpty() ? "" : "-r" + locale.getCountry());
   }
 
   /**

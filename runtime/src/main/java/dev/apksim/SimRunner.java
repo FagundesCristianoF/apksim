@@ -301,7 +301,15 @@ public class SimRunner extends RobolectricTestRunner {
       Config base = c.get(Config.class);
       // A running launch gets the device's qualifiers before Application.attachBaseContext/onCreate so code that
       // caches DisplayMetrics.density or screen size at startup does not see Robolectric's 320x470 mdpi default.
+      // A --locale goes first, so the Application's onCreate loads its strings in that locale.
       String launchQualifiers = !TestActivities.testRun() ? System.getProperty("apksim.qualifiers") : null;
+      String launchLocale = !TestActivities.testRun() ? System.getProperty("apksim.locale") : null;
+      if (launchLocale != null) {
+        Locale locale = Locale.forLanguageTag(launchLocale);
+        Locale.setDefault(locale);
+        String localeQualifier = DeviceControls.localeQualifier(locale);
+        launchQualifiers = launchQualifiers == null ? localeQualifier : localeQualifier + "-" + launchQualifiers;
+      }
       boolean setApp = chosen != null && base != null && Config.Builder.isDefaultApplication(base.application());
       boolean setQualifiers = launchQualifiers != null && base != null && base.qualifiers().isEmpty();
       if (!setApp && !setQualifiers) return c;
