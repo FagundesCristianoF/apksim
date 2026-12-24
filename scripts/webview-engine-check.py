@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import socket
 import ssl
@@ -13,6 +14,7 @@ import subprocess
 import threading
 import time
 import urllib.parse
+import zipfile
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("browser_check", Path(__file__).with_name("browser-check.py"))
@@ -683,6 +685,43 @@ def proxied_webkit(base):
     print("PASS proxy: WebKit asked for by name is not started")
 
 
+def updated(base, port):
+    """`adb install` of another build starts the instance over (upstream 1143): its pages keep to the proxy, on a cold launch
+    and on one from a standby."""
+    adb, home, proxy = os.environ["ADB"], {"APKSIM_HOME": str(TMP / "state9"), "APKSIM_STANDBY": "1"}, bc.Proxy(port)
+    home["APKSIM_BROWSER_PROXY"] = f"http://127.0.0.1:{proxy.port}"
+    other = TMP / "other.apk"
+    shutil.copy(APK, other)
+    with zipfile.ZipFile(other, "a") as z:
+        z.writestr("assets/other.txt", "another build")
+    try:
+        for name in ("update-cold", "update-warm"):
+            p = App(name, "--adb", "auto", **home)
+            serial = "localhost:" + re.search(r"adb device on localhost:(\d+)", p.text())[1]
+            assert "title One" in p.load(f"http://fixture.test/one?{name}-1")
+            subprocess.run([adb, "connect", serial], capture_output=True, timeout=30)
+            out = subprocess.run([adb, "-s", serial, "install", "-r", str(other)], capture_output=True, text=True, timeout=60)
+            assert "Success" in out.stdout, out.stdout + out.stderr
+            p.wait(r"FIX resume", 60)
+            assert "title One" in p.load(f"http://fixture.test/one?{name}-2")
+            same([MARK in h[2] for h in Site.hits if h[1].startswith(name)], [True, True])
+            if name == "update-warm":
+                proxy.stop()
+                assert any("ERR_PROXY_CONNECTION_FAILED" in l for l in p.load(f"{base}/one?dead-update"))
+                assert not [h for h in Site.hits if h[1] == "dead-update"]
+            subprocess.run([adb, "disconnect", serial], capture_output=True, timeout=30)
+            p.send("quit")
+            assert p.proc.wait(timeout=20) == 0, name
+            if name == "update-cold":
+                root = Path(APKSIM).parent
+                sock = subprocess.run([root / "work/runtime/apksim-client", "sock", f"{root}:{home['APKSIM_HOME']}", ""], capture_output=True, text=True).stdout.strip()
+                bc.until(lambda: Path(sock).exists(), 60)
+        assert "] handoff" in p.text(), "not a warm launch"
+    finally:
+        subprocess.run([APKSIM, "--stop-standbys"], env={**os.environ, **home}, capture_output=True)
+    print("PASS proxy: kept when adb installs another build, cold and warm, and an error page with it down")
+
+
 def without(base):
     """--no-network: a WebView has no engine, so there is nothing that could go around it, and the app is told why."""
     n = App("none", "--no-network", APKSIM_HOME=str(TMP / "state3"))
@@ -757,7 +796,7 @@ def main():
     port, tls = serve(), serve(True)
     base = f"http://127.0.0.1:{port}"
     try:
-        bc.together(lambda: two_instances(base, f"https://localhost:{tls}"), lambda: proxied(base, port), lambda: proxied_webkit(base), lambda: without(base), lambda: warm(base),
+        bc.together(lambda: two_instances(base, f"https://localhost:{tls}"), lambda: proxied(base, port), lambda: proxied_webkit(base), lambda: updated(base, port), lambda: without(base), lambda: warm(base),
                     helper_boxed, lambda: bc.boxed("webview"), lambda: bad_proxy(base), lambda: strict(base),
                     lambda: cookie_rules(base, f"https://localhost:{tls}"))
     finally:
