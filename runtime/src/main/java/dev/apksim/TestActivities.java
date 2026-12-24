@@ -1361,10 +1361,15 @@ public final class TestActivities {
   public static class ShadowSimActivityClient {
     @Implementation
     protected void onBackPressed(IBinder token, IRequestFinishCallback callback) {
-      if (!testRun()) return;
       Activity target = null;
       for (Activity a : withWindows()) if (a.getActivityToken() == token) target = a;
       if (target == null) return;
+      // Not a test run: the same as ShadowSimActivity.onBackPressed there (a launcher's root goes to the back, else
+      // finish). Platform back reaches here through Activity.onBackInvoked, so this must not call onBackPressed again.
+      if (!testRun()) {
+        if (!Host.moveRootToBack(target)) target.finish();
+        return;
+      }
       Intent in = target.getIntent();
       boolean fromLauncher = in != null && Intent.ACTION_MAIN.equals(in.getAction()) && in.hasCategory(Intent.CATEGORY_LAUNCHER);
       Activity a = target;

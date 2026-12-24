@@ -149,6 +149,9 @@ dialog do not carry over.
   `openLink`.
 - `clearState` or `launchApp` with `clearState: true` also clears the package's private data and its external
   data and media folders. Shared files and device settings survive within the run.
+- `takeScreenshot` works, and `setAirplaneMode` turns the network off or on as `network offline` does.
+- `hideKeyboard` closes the on-screen keyboard: the runner starts the app with a soft keyboard, so Back closes it and does not leave the screen.
+- A file picker that a flow opens shows the matching photos and files from the device's Pictures, DCIM or Download folders, newest first. A flow taps one to pick it, or presses Back to cancel.
 - The runner supports one app. It starts the app once to set up the driver. A restart also starts a new copy of
   the driver, which can take several seconds. `setLocation` does not work. Run one `apksim maestro` at a time: Maestro
   uses a fixed port. If Maestro says that the device "is not connected", look for an `offline` entry in `adb devices`

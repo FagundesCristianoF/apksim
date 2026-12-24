@@ -1426,13 +1426,20 @@ if [[ "$OS" == Darwin && -z "${NO_SANDBOX:-}" && ( -n "${APKSIM_BEAM_SANDBOX:-}"
   for P in "${RR%%/Caskroom/*}" /opt/homebrew /usr/local /Applications; do
     [[ -d "$P" && "$P" != "$RR" && "$P" != *[\"\\]* ]] && KEEP_OUT="$KEEP_OUT (subpath \"$(cd "$P" && pwd -P)\")"
   done
+  # The translated classes a maestro run shares with the launcher's own folder (scripts/maestro.py): a link out of this
+  # state folder, which the rules below would refuse, so that one folder is writable as well. Only an absolute folder.
+  SHARED_RULE=""
+  if [[ "${APKSIM_SHARED_CLASSES:-}" == /* && -d "$APKSIM_SHARED_CLASSES" && "$APKSIM_SHARED_CLASSES" != *[\"\\]* ]]; then
+    SHARED_RULE="
+(allow file-write* (subpath \"$(cd "$APKSIM_SHARED_CLASSES" && pwd -P)\"))"
+  fi
   RSQ="$(mkdir -p "$STATE" && cd "$STATE" && pwd -P | sed 's/[][\\.*^$()+?{}|]/\\&/g')"
   RRQ="$(printf '%s' "$RR" | sed 's/[][\\.*^$()+?{}|]/\\&/g')"
   RTQ="$(printf '%s' "$RT" | sed 's/[][\\.*^$()+?{}|]/\\&/g')"
   X12="$(printf '[0-9a-f]%.0s' 1 2 3 4 5 6 7 8 9 10 11 12)"
   PROFILE="(version 1)(allow default)
 (deny file-write* (subpath \"$HOME\") (subpath \"$RH\") (subpath \"$RR\")${KEEP_OUT})
-(allow file-write* (subpath \"$STATE\"))${BUNDLES:+
+(allow file-write* (subpath \"$STATE\"))${SHARED_RULE}${BUNDLES:+
 (allow file-write* (subpath \"$BUNDLES\"))}${COVERAGE_DIR:+
 (allow file-write* (subpath \"$COVERAGE_DIR\"))}${RECORD_DIR:+
 (allow file-write* (subpath \"$RECORD_DIR\"))}${REPLAY_OUT:+
