@@ -400,6 +400,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `manifest-fixture-check.sh` (ci-smoke's app leg, and the Mac: 52 install, process, component and `<property>` facts of
   `testapks/manifest-fixture` against its `expected.txt`, for two processes' names, four in a test run, and a
   provider's constructor that fails the second time failing the run),
+  `check-launch-locale.sh` (the Mac and the image: `testapks/locale-fixture`, which logs its locale and a string in its
+  Application's onCreate, launched with `--locale pt-BR`, `--locale pt` and `-Dapksim.locale`; the locale is in effect there),
   `replaced-class-check.sh` (the same places: `testapks/replaced-class-fixture`, the framework's subclasses of classes whose
   shadow apksim replaces, GLSurfaceView with and without `--gles on`, an app's own EGL code at
   `--max-fps 10`, what a SurfaceView's callbacks hear and when, what views show of EGL's frames where there is a real GLES, a movie

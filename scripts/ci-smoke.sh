@@ -201,6 +201,8 @@ app_split_and_overlay() {
 app_manifest_and_late() {
   # What installing gives an app with everything in its manifest (testapks/manifest-fixture).
   APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/manifest-fixture-check.sh"
+  # --locale and -Dapksim.locale are in effect in the Application's onCreate (testapks/locale-fixture).
+  APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/check-launch-locale.sh"
   # A minified app's enum has its primary constructor for kotlin-reflect (testapks/kotlin-reflect-fixture; issue 1162).
   APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/kotlin-reflect-check.sh"
   # A main thread slow to name the APK (here held on the APK cache's lock) must not leave the app without its manifest:
