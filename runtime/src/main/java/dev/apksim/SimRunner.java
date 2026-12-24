@@ -304,8 +304,9 @@ public class SimRunner extends RobolectricTestRunner {
       // A --locale goes first, so the Application's onCreate loads its strings in that locale.
       String launchQualifiers = !TestActivities.testRun() ? System.getProperty("apksim.qualifiers") : null;
       String launchLocale = !TestActivities.testRun() ? System.getProperty("apksim.locale") : null;
-      if (launchLocale != null) {
-        Locale locale = Locale.forLanguageTag(launchLocale);
+      // A tag with no language ("pt_BR", "") is not a locale: nothing is set for it, as without --locale.
+      Locale locale = launchLocale == null ? null : Locale.forLanguageTag(launchLocale);
+      if (locale != null && !locale.getLanguage().isEmpty()) {
         Locale.setDefault(locale);
         String localeQualifier = DeviceControls.localeQualifier(locale);
         launchQualifiers = launchQualifiers == null ? localeQualifier : localeQualifier + "-" + launchQualifiers;

@@ -1680,9 +1680,13 @@ final class DeviceControls {
     Locale.setDefault(locale);
   }
 
-  /** The resource qualifier of a locale: "pt" or "pt-rBR". */
+  /**
+   * The resource qualifier of a locale: "pt" or "pt-rBR". A numeric region ("es-419") has no qualifier: the parser
+   * takes only two-letter countries, so "es" stands for it.
+   */
   static String localeQualifier(Locale locale) {
-    return locale.getLanguage() + (locale.getCountry().isEmpty() ? "" : "-r" + locale.getCountry());
+    String country = locale.getCountry();
+    return locale.getLanguage() + (country.length() == 2 ? "-r" + country : "");
   }
 
   /**

@@ -30,4 +30,7 @@ check() {  # NAME WANT-LOCALE WANT-GREETING [launch options...]: the line the ap
 check locale-country pt-BR Oi --locale pt-BR
 check locale-no-country pt Oi --locale pt
 check locale-property pt-BR Oi --jvm -Dapksim.locale=pt-BR
+check locale-region-number es Hello --locale es-419   # a numeric region has no qualifier: the language only
+check locale-empty-language en-US Hello --locale pt_BR  # no language: as without --locale (the host's en-US)
+check locale-empty-tag en-US Hello --locale ""
 exit $fail
