@@ -2,18 +2,20 @@
 """A WebView's pages on the Mac's WebKit (dev.apksim.webview, native/webview.m; docs/internals/webview.md), headless. They are
 a test run's, and an instance's with -Dapksim.webview=webkit; the ones an instance has by default: webview-engine-check.sh.
 
-    scripts/webview-check.py [--only static,cost,tests,offline,closed,clock,broken,web,slow,screen,input] [--out DIR] [--port N]
+    scripts/webview-check.py [--only static,cost,proxied,tests,offline,closed,clock,broken,web,slow,screen,input] [--out DIR] [--port N]
 
 static   libwebview.dylib is built and imports nothing that changes the process's locale (native.md's rule)
 cost     a launch of the test app's home screen loads no class of dev.apksim.webview, so no library and no WebKit;
          a WebView with about:blank alone (gaps-fixture) does not load the library either
+proxied  a test run with APKSIM_BROWSER_PROXY set loads no WebKit, which does not know that proxy, and says why there is no page;
+         nor does one with --no-network, whose sandbox WebKit does not start in
 tests    WebViewPageTest: a page from memory with its callbacks in order, its script, evaluateJavascript, a
          @JavascriptInterface that answers, bounds, pixels, loads that fail, are stopped or replaced; a script has no
          touch's rights (the Mac's clipboard). WebViewInputTest: touches, scrolling, the wheel, keys, an input method, the
          clipboard. WebViewNavigationTest: where a page goes and what the app is asked and hears of it, many loads in a row.
          WebViewFilesTest: pages from the app's assets, resources, files and providers.
          WebViewProviderTest too: the WebView's package, which apps ask for
-offline  the same under --no-network
+offline  the same under --no-network with --no-sandbox, as the other parts that say --no-network: what apksim itself keeps pages from
 closed   in an app without the INTERNET permission (the test app with another name for it) nothing a page tries reaches a TCP and a UDP
          listener on this machine, and each address is an error, once
 clock    under --realtime-clock, a page that changes as its last picture but one is let go
@@ -29,7 +31,7 @@ slow     WebViewNavigationTest's cases with pages that take their time or never 
          view; no address is given to the Mac's Safe Browsing service; an app that throws from shouldOverrideUrlLoading crashes
          as such
 broken   a page that cannot be made (WebKit's rules have no folder to go to): an error, and every script gets an answer
-screen   apksim://webview in a launch and in one with --no-network: the callbacks on screen, the page's colours in `shot`
+screen   apksim://webview in a launch and in one with --no-network --no-sandbox: the callbacks on screen, the page's colours in `shot`
          right after `settle`, the memory it adds to the process (budget 40 MB, against another screen of the app), that
          WebKit's processes end with the app; and a web address nobody serves, which is an error
 input    apksim://webview?input by control commands: tap, type, key, swipe and wheel, each in the page and in `shot` once `settle`
@@ -59,7 +61,8 @@ REFUSED = ("-e", "webviewUnreached", "net::ERR_CONNECTION_REFUSED")
 TEST_PAGES = ("--jvm", "-Dapksim.webview.testPages=true")
 # An instance's pages are the browser engine's (webview-engine-check.sh) unless it is told otherwise; a test run's are WebKit's.
 WEBKIT = ("--headless", "--jvm", "-Dapksim.webview=webkit")
-PARTS = ["static", "cost", "tests", "offline", "closed", "clock", "broken", "web", "slow", "screen", "input"]
+NO_NETWORK = ["--no-network", "--no-sandbox"]  # WebKit does not start in the sandbox --no-network has
+PARTS = ["static", "cost", "proxied", "tests", "offline", "closed", "clock", "broken", "web", "slow", "screen", "input"]
 failures = 0
 
 
@@ -96,6 +99,20 @@ def cost(out, port):
               and "Loaded library" in text and ("libwebview.dylib" in text) == want, f"exit {r.returncode}\n{r.stdout[-600:]}")
 
 
+def proxied(out, port):
+    for name, options, env, why in (("a proxy for its pages", [], {"APKSIM_BROWSER_PROXY": "http://127.0.0.1:1"}, "do not go through a proxy"),
+                                    ("--no-network", ["--no-network"], {}, "the sandbox of --no-network")):
+        log = out / "proxied-libraries.log"
+        log.unlink(missing_ok=True)
+        r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--jvm", f"-Xlog:library=info:file={log}", "--instrument", str(TEST), "-e", "class",
+                            f"{PAGE_TEST}#callbacksComeInOrder", "-e", "webview", "true", str(APP)], env={**os.environ, **env},
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=900)
+        (out / "proxied.log").write_text(r.stdout)
+        libraries = log.read_text(errors="replace") if log.is_file() else ""
+        check(f"a test run with {name} loads no WebKit", "Loaded library" in libraries and "libwebview.dylib" not in libraries, r.stdout[-600:])
+        check("and says why", why in r.stdout, r.stdout[-600:])
+
+
 def suite(out, name, *options, tests=f"{PAGE_TEST},{INPUT_TEST},{NAVIGATION_TEST},{FILES_TEST},dev.apksim.composeapp.WebViewProviderTest", least=94, skips=10, extras=(), app=APP):
     r = subprocess.run([str(ROOT / "apksim"), "--headless", *options, "--instrument", str(TEST), "-e", "class",
                         tests, "-e", "webview", "true", *extras, str(app)],
@@ -118,7 +135,7 @@ def tests(out, port):
 
 
 def offline(out, port):
-    suite(out, "offline", "--no-network")
+    suite(out, "offline", *NO_NETWORK)
 
 
 def closed(out, port):
@@ -323,7 +340,7 @@ def web(out, port):
             say("network online")
             settled, page = shows(say, "https://web.apksim.test/ok")
             check("network online: and is none at once", page.startswith("page: started finished"), (settled, page))
-    for more in ([], ["--no-network"]):
+    for more in ([], NO_NETWORK):
         with app(out / "replay.log", port, "--network", "replay", str(recording), *more) as (say, proc):
             for at in ("https://web.apksim.test", "http://10.0.2.2"):
                 settled, page = shows(say, at + "/ok?recorded")
@@ -376,7 +393,7 @@ def leaks(out, port, shows):
             udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             udp.bind((ip, ports["own"]))  # where the page's STUN server is
             playlist = base64.b64encode(f"#EXTM3U\n#EXT-X-TARGETDURATION:9\n#EXTINF:9,\nhttps://{own}/part.ts\n#EXT-X-ENDLIST\n".encode()).decode()
-            with app(out / f"leaks-{closed}.log", port, *options, *(["--no-network"] if closed else [])) as (say, proc):
+            with app(out / f"leaks-{closed}.log", port, *options, *(NO_NETWORK if closed else [])) as (say, proc):
                 html = f"""<link rel=dns-prefetch href="//prefetch.invalid"><link rel=preconnect href="https://{own}"><link rel=stylesheet href="https://{own}/css">
                     <img src="https://{own}/img"><iframe src="https://{own}/frame"></iframe><script src="https://{own}/script"></script>
                     <video src="https://{own}/video" preload=auto autoplay muted></video>
@@ -618,7 +635,7 @@ def input(out, port):
 
 
 def launch(out, port, start):
-    options = ["--no-network"] if start == "offline" else UNREACHED
+    options = NO_NETWORK if start == "offline" else UNREACHED
     log = out / f"{start}.log"
     others = webkit()
     with open(log, "w") as f:
@@ -687,7 +704,7 @@ def launch(out, port, start):
         check(f"{start}: the page added {after - before} MB to the process ({before} to {after}; budget 40)", after - before < 40)
         say("open apksim://webview?url=https://other.invalid/")
         page = until(lambda: (lines() or [""])[0], lambda t: "finished" in t and "error" in t)
-        why = "-2 net::ERR_INTERNET_DISCONNECTED" if options == ["--no-network"] else "-6 net::ERR_CONNECTION_REFUSED"
+        why = "-2 net::ERR_INTERNET_DISCONNECTED" if options == NO_NETWORK else "-6 net::ERR_CONNECTION_REFUSED"
         check(f"{start}: a web address nobody serves is an error", page == f"page: started error {why} finished", page)
         say("quit")
         proc.wait(timeout=30)

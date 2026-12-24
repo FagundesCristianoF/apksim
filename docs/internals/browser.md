@@ -229,7 +229,8 @@ Limits, all without a silent success where there is something to answer:
   about it; Android shows it either way.
 - Kept but without effect: `setMediaPlaybackRequiresUserGesture`, `setMinimumFontSize`, `setAllowFileAccessFromFileURLs`,
   `setAllowUniversalAccessFromFileURLs`.
-- `setAcceptCookie(false)` stops the app's cookies and `document.cookie`, not a response's.
+- With `setAcceptCookie(false)` pages get none of the app's cookies and `document.cookie` is empty; a response's stay in the
+  engine until the app accepts cookies again, which drops them.
 - `saveState` keeps addresses and `restoreState` loads only the current one. In `onReceivedSslError` the certificate itself is
   empty; its error and address are right.
 - The network tap, `--network record` and `replay`, and the flight recorder do not see a page's traffic.
@@ -276,7 +277,7 @@ decision and stays that way.
 - `scripts/check-no-network.sh` (CI): the helper refuses under `--no-network` and in a beamed instance.
 - `scripts/webview-engine-check.sh` (needs `apksim browser install webview` and the Android SDK; about a minute; not in CI): `testapks/webview-fixture`
   against a local site, all of "WebView" above: loads, callbacks and their order, the bridge, dialogs, errors, history, touch, typing,
-  deleting around a selection, the cache alone, an app that throws, the picture, two instances' cookies and storage, a restart, cleared data, the proxy alive and dead, a killed page process, no engine.
+  deleting around a selection, the cache alone, an app that throws, the picture, two instances' cookies and storage, a restart, cleared data, the proxy alive and dead (addresses, a posted body, a load's own headers, a downloaded file; WebKit asked for by name is not taken), a killed page process, no engine.
   `--no-network`, from a cold start and from a standby: no engine process, no request, and an error that names the option, a
   reload's too. The app cannot go around that: the helper started inside its sandbox refuses, and the engine's program started
   there with its own sandbox off runs its page, but nothing it tries arrives (loopback, the Mac's address, its `.local` name, STUN

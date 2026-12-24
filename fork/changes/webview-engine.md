@@ -28,7 +28,8 @@
   - `LOAD_CACHE_ONLY` and `setBlockNetworkLoads(true)` ask no site for anything: what is not in the cache is an error.
   - An exception thrown in the app's `shouldInterceptRequest` ends the app, as on a device.
   - What a keyboard deletes around the selection leaves the selection, and keys, text and edits arrive in their order.
-  - With `APKSIM_BROWSER_PROXY` everything a page does goes through that proxy, and a dead proxy is an error page.
+  - With `APKSIM_BROWSER_PROXY` everything a page does goes through that proxy (the address, a `postUrl` body, a load's own
+    headers, pictures, scripts, `fetch`, frames, a download's bytes), and a dead proxy is an error page and no request.
   - The engine's own sandbox is on, and the app cannot read its profile.
 - Touches:
   - Upstream files changed:

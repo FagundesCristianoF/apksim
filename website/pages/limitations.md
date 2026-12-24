@@ -129,7 +129,7 @@ An `--instrument` run on an Apple Silicon Mac with macOS 14 or later shows pages
 
 - The page's JavaScript runs, `evaluateJavascript` answers, and methods added with `addJavascriptInterface` return their values.
 - `WebViewClient` and `WebChromeClient` hear the page start, finish, its title and its progress, are asked about links and redirects (`shouldOverrideUrlLoading`), and hear of errors with Android's codes.
-- Pages use the network as the app does: `--network record`, `replay`, conditions, `--network-host` and `--network-trust` hold for them, and `--no-network` too. The app needs the `INTERNET` permission.
+- Pages use the network as the app does: `--network record`, `replay`, conditions, `--network-host` and `--network-trust` hold for them. With `--no-network` there are no pages, and the view says why. The app needs the `INTERNET` permission.
 - Going back and forward works, over the pages' own `history` too: `canGoBack`, `goBack`, `copyBackForwardList`, `clearHistory`, `saveState` and `restoreState`.
 - Cookies are the app's: pages have those set with `CookieManager`, and `getCookie` has those of pages, `HttpOnly` ones too. They last for the next launch.
 - Taps, long presses, drags, flings and the mouse wheel reach the page, from the window, control commands and tests alike. The page and the lists inside it scroll, and `getScrollY` and `scrollTo` agree with `window.scrollY`.

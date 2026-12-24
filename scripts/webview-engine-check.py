@@ -535,8 +535,9 @@ def stores(a, b, base):
 
 def cookie_rules(base, tls):
     c = App("cookies", APKSIM_HOME=str(TMP / "state4"))
-    want = ("rules false false false false / narrow=1; wide=1 / wide=1 / safe=1; narrow=1; wide=1 / narrow=1; wide=1 true false"
-            " / year=1; short=1; session=1 true year=1; short=1 / year=1 / after=1")
+    # What the callbacks were told stands behind the rest: they are posted. Not accepting cookies is about pages alone.
+    want = ("rules true / narrow=1; wide=1 / wide=1 / safe=1; narrow=1; wide=1 / narrow=1; wide=1"
+            " / year=1; short=1; session=1 / year=1; short=1 true false false true false true / year=1 / after=1")
 
     def rules():
         c.web("rules", base)
@@ -644,17 +645,42 @@ def proxied(base, port):
     assert "title One" in p.load("http://fixture.test/one?p1")  # a name only the proxy knows
     assert "title One" in p.load(base + "/one?p2")  # loopback too
     same([MARK in h[2] for h in Site.hits if h[1] in ("p1", "p2")], [True, True])
+    p.web("post", "http://fixture.test/post?p4", "x=1&y=2")
+    assert "title POST x=1&y=2" in p.finished()
+    assert "title One" in p.load("http://fixture.test/one?p5", "from the app")
+    p.web("load", "http://fixture.test/file?p6")
+    p.wait(r"FIX download .*\n")
+    sent = {h[1]: h[2] for h in Site.hits if h[1] in ("p4", "p5", "p6")}
+    same([[MARK in sent[q] for q in ("p4", "p5", "p6")], sent["p5"].get("X-App")], [[True] * 3, "from the app"])
     p.load(base + "/leaky?p3")
     p.wait(r"FIX note ice 0\n")
     proxy.stop()
-    got = p.load(base + "/one?dead")
+    for url, b in (("/one?dead", None), ("/one?dead-header", "x"), ("/file?dead-file", None)):
+        got = p.load(base + url, b)
+        assert any("ERR_PROXY_CONNECTION_FAILED" in l for l in got), got
+    p.web("post", base + "/post?dead-post", "x=1")
+    got = p.finished()
     assert any("ERR_PROXY_CONNECTION_FAILED" in l for l in got), got
-    assert not [h for h in Site.hits if h[1] == "dead"]
+    assert not [h for h in Site.hits if h[1].startswith("dead")]
     stop.set()
     w.join()
     same(seen, {f"127.0.0.1:{proxy.port}"})
     p.quit()
-    print("PASS proxy: everything through it, WebRTC finds no way around, an error page with it down")
+    print("PASS proxy: pages, forms, headers and files through it, WebRTC finds no way around, an error page with it down")
+
+
+def proxied_webkit(base):
+    """The Mac's WebKit (dev.apksim.webview), asked for by name, is not taken with a proxy: it does not know the proxy."""
+    proxy = bc.Proxy(urllib.parse.urlsplit(base).port)
+    p = App("webkit", "--jvm", "-Dapksim.webview=webkit", APKSIM_HOME=str(TMP / "state8"), APKSIM_BROWSER_PROXY=f"http://127.0.0.1:{proxy.port}")
+    assert "title One" in p.load("http://fixture.test/one?k1")
+    assert MARK in [h[2] for h in Site.hits if h[1] == "k1"][0] and p.browser_pids()
+    out = subprocess.run(["lsof", "-p", str(p.proc.pid)], capture_output=True, text=True).stdout
+    assert "libelfloader" in out or "apksim.jar" in out, out[-500:]
+    assert "libwebview" not in out
+    p.quit()
+    proxy.stop()
+    print("PASS proxy: WebKit asked for by name is not started")
 
 
 def without(base):
@@ -731,7 +757,7 @@ def main():
     port, tls = serve(), serve(True)
     base = f"http://127.0.0.1:{port}"
     try:
-        bc.together(lambda: two_instances(base, f"https://localhost:{tls}"), lambda: proxied(base, port), lambda: without(base), lambda: warm(base),
+        bc.together(lambda: two_instances(base, f"https://localhost:{tls}"), lambda: proxied(base, port), lambda: proxied_webkit(base), lambda: without(base), lambda: warm(base),
                     helper_boxed, lambda: bc.boxed("webview"), lambda: bad_proxy(base), lambda: strict(base),
                     lambda: cookie_rules(base, f"https://localhost:{tls}"))
     finally:

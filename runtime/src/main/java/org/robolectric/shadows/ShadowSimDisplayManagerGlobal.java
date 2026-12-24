@@ -100,7 +100,8 @@ public class ShadowSimDisplayManagerGlobal extends ShadowDisplayManagerGlobal {
     if (modes != null && modes.length > 0) {
       Display.Mode m = modes[0];
       if (modes.length == 1 && info.modeId == 0 && m.getModeId() == 0) {
-        // At the rate frames are drawn at, not Robolectric's 60 Hz: an engine or a list sizes its work by it.
+        // At the rate frames are drawn at, or a named device's own, not Robolectric's 60 Hz: an engine or a list sizes
+        // its work by it.
         info.supportedModes = new Display.Mode[] {
             new Display.Mode(1, m.getPhysicalWidth(), m.getPhysicalHeight(), Features.displayHz())};
         info.modeId = info.defaultModeId = 1;

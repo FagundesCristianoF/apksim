@@ -211,12 +211,8 @@ public class Host {
     applyFrameDelay(true);
     ShadowChoreographer.setPaused(true);
     DisplayPixels.setQualifiers(System.getProperty("apksim.qualifiers"), Device.current().widthPx(), Device.current().heightPx());
-    // By default Robolectric's vsync fires at once and advances the clock itself, which suits tests but
-    // spins forever inside the looper on any endless animation. Paused mode fires only when the clock
-    // passes the next frame, and this loop moves the clock in real time. Before anything here runs the main queue, as
-    // setQualifiers does: Application.onCreate may have left a frame callback that posts itself again (issue 1149).
-    applyFrameDelay(true);
-    ShadowChoreographer.setPaused(true);
+    Device.configured = true;
+    DeviceControls.applyLaunchOptions();
     if (Boolean.getBoolean("apksim.logcat")) org.robolectric.shadows.ShadowLog.stream = System.err;
     // A phone or tablet has a status bar and gesture navigation, so the app gets their insets as on a device.
     DeviceControls.applySystemUi(Device.current());

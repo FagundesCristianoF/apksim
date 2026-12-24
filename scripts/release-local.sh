@@ -161,7 +161,7 @@ tap() {
   state=$(release_state)
   [[ "$state" == "published $wanted" ]] || die "$tag is not published with its three files (${state:-no release})"
   [[ "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" == "$tag" ]] || die "$tag is not the latest release: the tap stays as it is"
-  dir=$(mktemp -d)
+  dir=$(mktemp -d)  # temp: removed by the next line's trap, which holds the path because dir is local
   trap 'rm -rf "'"$dir"'"' EXIT
   gh release download "$tag" -R "$repo" -D "$dir/dist" -p SHA256SUMS -p "$archive"
   scripts/notarize-release.sh "$version" "$dir/dist" --tickets

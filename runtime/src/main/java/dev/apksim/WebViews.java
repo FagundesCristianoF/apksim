@@ -13,17 +13,22 @@ import java.util.function.Supplier;
 public final class WebViews {
   private WebViews() {}
 
+  /** The sandbox of {@code --no-network} is around this process; not with {@code --no-sandbox}. */
+  private static final boolean NO_NETWORK = Boolean.getBoolean("apksim.loopbackOnly");
+
   /**
    * Which engine draws the pages of this process's WebViews, as SimRunner registers its shadows. False: the instance's own Chromium
    * ({@code dev.apksim.web}), which has the slot's profile, its proxy and its sandbox, or says why there is none. True: the
    * system's WebKit ({@code dev.apksim.webview}), for a test run, which has no slot, and where {@code -Dapksim.webview=webkit}
    * asks for it. WebKit's processes run outside the launcher's sandbox and do not know the proxy, so with a proxy it is never
    * WebKit ({@link #proxy}; {@code webview.Mac.start} asks again, for a standby made before there was one), nor in a beamed
-   * app. {@code -Dapksim.webview=false}: neither.
+   * app. Nor in the sandbox of {@code --no-network}: WebKit's network process ends at once in an app that may not look
+   * {@code com.apple.nsurlsessiond} up, and that sandbox keeps the app from it (network.md "What --no-network holds").
+   * {@code -Dapksim.webview=false}: neither.
    */
   static boolean webKit() {
     String wanted = System.getProperty("apksim.webview", "");
-    return HostOs.MAC && !Boolean.getBoolean("apksim.beamSandbox") && !wanted.equals("false") && proxy() == null
+    return HostOs.MAC && !Boolean.getBoolean("apksim.beamSandbox") && !wanted.equals("false") && proxy() == null && !NO_NETWORK
         && (wanted.equals("webkit") || System.getProperty("apksim.instrument") != null);
   }
 
@@ -53,6 +58,7 @@ public final class WebViews {
   public static String unavailableReason() {
     if ("false".equals(System.getProperty("apksim.webview"))) return "it is turned off (-Dapksim.webview=false)";
     if (proxy() != null && System.getProperty("apksim.instrument") != null) return "a test run's pages do not go through a proxy, and one is set";
+    if (NO_NETWORK && System.getProperty("apksim.instrument") != null) return "the sandbox of --no-network keeps the Mac's WebKit from starting";
     return InstanceBrowser.unavailableReason("webview", "a WebView's page");
   }
 

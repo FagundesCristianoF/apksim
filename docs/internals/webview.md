@@ -196,7 +196,11 @@ only then lets them take the place of the closed ones in every page.
   function of its framework; without it the web does not open) before it is looked at or loaded. `https://3232235777/`, `https:/HOST`, `https:\\HOST` and a
   dot at the end are all the same address to it, and an accent is encoded once: the bytes of an NSURL are Latin-1 to WebKit, so `/é` was asked for as
   `/%C3%83%C2%A9`, and `bücher` was another host.
-- **`--no-network`** (`-Dapksim.noNetwork`, which the launcher adds; a standby for it has it) opens as well, for mapped hosts, a replayed recording
+- **`--no-network` alone has no WebKit** (`WebViews.webKit`): its sandbox keeps the app from `com.apple.nsurlsessiond`, a way out (network.md), and
+  WebKit's network process takes that for an app without a permission for the network and ends as it starts (seen on 27.2: pages failed with -1
+  again and again, and allowing that one service was enough for them to load). The view says so and `onReceivedError` is called, once. What
+  follows holds with `--no-sandbox` beside it, where apksim itself is what keeps pages off the network.
+- **`--no-network --no-sandbox`** (`-Dapksim.noNetwork`, which the launcher adds; a standby for it has it) opens as well, for mapped hosts, a replayed recording
   and `*.localhost`. The proxy refuses every other name without a lookup. What WebKit would connect to by itself is blocked in the rules
   (`closedAddresses`): https and wss to any address in digits and to `localhost`, http and ws to any but loopback. Not one that is mapped or recorded and is none of this
   Mac's as the web opens (`PageProxy.answeredAddresses`, `10.0.2.2` say): the proxy gets those. What is let through
@@ -214,7 +218,7 @@ only then lets them take the place of the closed ones in every page.
 - Cache and storage are the run's; cookies are the app's (below). A test's reset closes the proxy's connections and gives the next pages a new store.
 
 A page that tries every way out we knew reached a TCP and a UDP listener on this Mac 25 times with none of this, and never
-while closed (`WebViewPageTest#noNetworkForAnyAddress`, run in the test app without its permission). With the web open and `--no-network`, `webview-check.py` part
+while closed (`WebViewPageTest#noNetworkForAnyAddress`, run in the test app without its permission). With the web open and `--no-network --no-sandbox`, `webview-check.py` part
 `web` has a page try a server at this Mac's own address by https with a style sheet, picture, background, font, frame, form, script, `fetch`, beacon, worker, WebSocket, video,
 playlist, preconnect and WebRTC (a UDP listener), and the app load it in eleven spellings, by a link and by redirects; pictures and pages of https servers at `::1` and `localhost` and
 of a plain one at the Mac's address too. None of them nor the address in the certificate heard anything, and `lsof` showed WebKit's network process connected to the proxy and to loopback only. Without `--no-network` the same page reaches both. The rules also held for what is not loaded by the page itself: a

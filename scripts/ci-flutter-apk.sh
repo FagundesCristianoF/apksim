@@ -11,7 +11,7 @@ set -euo pipefail
 FIXTURE=testapks/flutter-fixture
 
 if [[ "${1:-}" == --check ]]; then
-  repo="$(mktemp -d)"; trap 'rm -rf "$repo"' EXIT
+  repo="$(mktemp -d)"; trap 'rm -rf "$repo"' EXIT  # temp: removed there, as --check exits before the other trap
   mkdir -p "$repo/scripts" "$repo/$FIXTURE" "$repo/real/$FIXTURE" "$repo"/{bin,sdk/platforms/android-36,sdk/ndk/1,sdk/build-tools/36.0.0}
   cp "$(dirname "$0")/../$FIXTURE/build.sh" "$repo/real/$FIXTURE/"
   cp "$0" "$repo/scripts/"

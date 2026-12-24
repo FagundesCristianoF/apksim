@@ -185,7 +185,7 @@ assert got == {"added": [{"from": "S2", "action": "w", "to": "T"}], "retargeted"
 # The real Explorer.explore_seeded, its instance stood in for: [reached] is what each --only screen's path arrives at,
 # [walked] what the walk then finds on a screen ({id: (controls, transitions, whether the time ran out on it)}).
 def seeded(seed, only, reached, walked, diff=True):
-    folder = tempfile.mkdtemp(dir=out_dir)
+    folder = tempfile.mkdtemp(dir=out_dir)  # temp: goes with out_dir
     x = object.__new__(crawl.Explorer)
     x.name, x.args = "new", crawl.parse(["app.apk", "--out", folder, "--seed", folder, "--only", ",".join(only)] + ["--diff-seed"] * diff)
     x.screens, x.order, x.edges, x.findings, x.incomplete, x.explored, x.partial, x.cut_by = {}, [], [], [], [], set(), set(), set()

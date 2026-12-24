@@ -611,10 +611,6 @@ public class SimRunner extends RobolectricTestRunner {
           "dev.apksim.web.WebShadows$ShadowPlainWebStorage", false);
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebSettings",
           "dev.apksim.web.WebShadows$ShadowPlainWebSettings", false);
-      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.JsResult",
-          "dev.apksim.web.WebShadows$ShadowPlainJsResult", false);
-      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.JsPromptResult",
-          "dev.apksim.web.WebShadows$ShadowPlainJsPromptResult", false);
     }
     boolean testRun = System.getProperty("apksim.instrument") != null;
     boolean realTimeClock = Boolean.getBoolean("apksim.realtimeClock");
@@ -793,6 +789,8 @@ public class SimRunner extends RobolectricTestRunner {
       {"android.view.InsetsController", "dev.apksim.SkinShape$ShadowSimInsetsController", "0"},
       {"android.app.ApplicationPackageManager", "dev.apksim.health.ShadowSimPackageManager", "0"},
       {"android.webkit.CookieManager", "dev.apksim.ShadowSimCookieManager", "0"},
+      {"android.webkit.JsResult", "dev.apksim.web.WebShadows$ShadowPlainJsResult", "0"},
+      {"android.webkit.JsPromptResult", "dev.apksim.web.WebShadows$ShadowPlainJsPromptResult", "0"},
       {"android.hardware.input.InputManagerGlobal", "dev.apksim.ShadowSimInputManagerGlobal", "0"},
       {"android.view.inputmethod.InputMethodManager", "dev.apksim.ShadowSimInputMethodManager", "0"},
       {"android.telephony.SmsManager", "dev.apksim.ShadowKnownGaps$ShadowAnnouncedSmsManager", "0"},

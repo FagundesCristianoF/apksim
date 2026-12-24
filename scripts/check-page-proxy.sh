@@ -14,7 +14,7 @@ run() {  # MODE [JVM OPTION...]
   shift
   echo "== $mode"
   # The JDK's client sends no password for a CONNECT unless told that it may.
-  "$JDK/bin/java" -Djdk.http.auth.tunneling.disabledSchemes= "$@" -cp "$ROOT/work/apksim.jar" dev.apksim.net.PageProxyCheck "$mode" "$DIR" || FAILED=1
+  "$JDK/bin/java" -Djava.io.tmpdir="$DIR" -Djdk.http.auth.tunneling.disabledSchemes= "$@" -cp "$ROOT/work/apksim.jar" dev.apksim.net.PageProxyCheck "$mode" "$DIR" || FAILED=1
 }
 run live -Dapksim.netCheckLoopback=true
 run record -Dapksim.netCheckLoopback=true
