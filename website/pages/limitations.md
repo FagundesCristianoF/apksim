@@ -24,6 +24,7 @@ This page is about apksim, the open-source project at [github.com/aglose/apksim]
 | Area | How apksim handles it |
 |---|---|
 | **Android framework & UI** | Real AOSP Android 17 (API 37), Skia, HWUI, and SQLite. In running apps, hardware-accelerated windows on the main thread receive one-shot `registerFrameCommitCallback` callbacks after the renderer submits the frame, even if the image reader returns no new image. Instrumentation-only draws do not deliver them. On macOS, do not set `APKSIM_DEVICE_PATHS=0` because concurrent database queries can then freeze the app. |
+| **Native I/O** | On a Mac vector and positional file I/O update the Android errno value on failure. Other calls bound directly to host functions may leave a cached errno stale. |
 | **Thread stack traces** | Direct calls to `Thread.getStackTrace()` on the current thread include Android's native `VMStack` frame, so logging libraries can locate their callers at the expected stack depth. |
 | **Mac input** | When the input queue is nearly full, consecutive drag moves can be combined. Matching wheel ticks add up. Accepted mouse and two-finger presses reserve space for their lifts. Other input can still be dropped under overload. |
 | **Legacy time zones** | The legacy `android.text.format.Time` uses ICU time zone data for 32-bit epoch seconds. Historical offsets and daylight saving transitions may differ from a device with a different database, and ICU can recognize custom GMT offsets and aliases that a device's zone database may not. |
