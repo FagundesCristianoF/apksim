@@ -81,13 +81,14 @@ wait_health() {  # wait_health PORT TOKEN_FILE [MAX_TRIES=240]
   return 1
 }
 
-start_session() {  # start_session LABEL PORT [DOCKER_OPTIONS...]: this lane's instance (NAME, PORT, ADB_PORT for the checks below)
+start_session() {  # start_session LABEL PORT [DOCKER_OPTIONS...]: this lane's instance (NAME, PORT, ADB_PORT for the checks below); SESSION_APK names the APK in $OUT (default app.apk), SESSION_JVM one -D
   NAME="$NAME-$1" PORT="$2" ADB_PORT="$(($2 + 1))"
   SESSION_LOG="$OUT/run-$1.log"
   shift 2
   docker run -d --name "$NAME" --platform "$PLATFORM" -p "127.0.0.1:$PORT:$PORT" -p "127.0.0.1:$ADB_PORT:$ADB_PORT" \
     "$@" -v "$OUT:/work" "$IMAGE" --control "$PORT" --adb "$ADB_PORT" --control-bind 0.0.0.0 \
-    --timezone America/New_York --sensor light=75 --jvm -Dapksim.caretBlink=true ${SESSION_JVM:+--jvm "$SESSION_JVM"} app.apk >/dev/null
+    --timezone America/New_York --sensor light=75 --jvm -Dapksim.caretBlink=true ${SESSION_JVM:+--jvm "$SESSION_JVM"} \
+    "${SESSION_APK:-app.apk}" >/dev/null
   trap 'docker logs "$NAME" > "$SESSION_LOG" 2>&1 || true; docker rm -f "$NAME" >/dev/null 2>&1 || true' EXIT
   # Docker's port proxy accepts before the app listens, so wait for an answer rather than a connection.
   wait_ping "$PORT" || { echo "the app never answered on the control channel" >&2; exit 1; }
@@ -853,6 +854,8 @@ if drive nodes | grep -qE 'text="(Photos|Fotos)"'; then echo "a picker cancelled
 drive nodes | grep -qE 'text="doc: #[0-9]+ cancelled"' \
   || { echo "a picker cancelled while the app was away did not answer its request" >&2; exit 1; }
 drive 'pick cancel' 'wait 800' >/dev/null
+# Back on the on-screen picker closes it and answers its request, and its thumbnails are released (PickerScreen.release).
+python3 "$ROOT/scripts/check-picker-back.py" "$PORT" || { echo "Back on the on-screen picker failed its check" >&2; exit 1; }
 rm -f "$PICK_DOC"
 # So does the answer of one of the app's own activities, recreated with the one that asked it.
 drive 'tap-text Choose trip' 'wait 1000' recreate 'wait 1000' 'tap-text Alps ski trip' 'wait 1000' nodes \
@@ -914,6 +917,22 @@ documents 'pick cancel -> no picker is waiting' "a chooser whose activity is gon
 drive back 'wait 1000' >/dev/null
 
 session_gaps
+}
+
+# The fixtures that are not the test app: each its own session (the keyboard and the locale checks need their own APK).
+app_session_fixtures() {
+  # The soft keyboard (testapks/keyboard-fixture): an explicit `keyboard show` raises it, and the app's own hide takes it
+  # down for good (SoftKeyboard.tick; the show is held only until the keyboard is up).
+  cp "$ROOT/testapks/keyboard-fixture/keyboard-fixture.apk" "$OUT/keyboard-fixture.apk"
+  SESSION_APK=keyboard-fixture.apk start_session keyboard 7460
+  python3 "$ROOT/scripts/check-soft-keyboard.py" "$PORT" || { echo "the soft keyboard check failed" >&2; exit 1; }
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  # The app's own locale across a live `locale` change (DeviceControls.setAppLocale): the fixture keeps its activity up,
+  # with pt-BR set for itself (-Dlocalefixture.live=pt-BR+clear), and falls back to the device's locale once it clears it.
+  cp "$ROOT/testapks/locale-fixture/locale-fixture.apk" "$OUT/locale-fixture.apk"
+  SESSION_APK=locale-fixture.apk SESSION_JVM=-Dlocalefixture.live=pt-BR+clear start_session live-locale 7462
+  python3 "$ROOT/scripts/check-live-locale.py" "$PORT" || { echo "the live locale check failed" >&2; exit 1; }
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
 }
 
 app_session_adb() {
@@ -1190,7 +1209,7 @@ done
 
 run_lanes "inspect::app_session_inspect" "windows::app_session_windows" "activities::app_session_activities" \
   "system::app_session_system" "devices::app_session_devices" "settle::app_session_settle" "adb::app_session_adb" \
-  "aux::app_aux_containers" "camera::app_camera_and_webrtc" "crashes::app_crashes_and_exits"
+  "aux::app_aux_containers" "camera::app_camera_and_webrtc" "crashes::app_crashes_and_exits" "fixtures::app_session_fixtures"
 fi  # app
 
 if part minified; then

@@ -62,6 +62,7 @@ final class PickerScreen {
     d.setOnDismissListener(x -> {
       if (done || dialog != x) return;
       done = true;
+      release();  // Back dismisses the dialog itself: its thumbnails go as on a pick or a cancel
       cancelled.run();
     });
     dialog = d;
@@ -107,6 +108,12 @@ final class PickerScreen {
    */
   private void take(Dialog d) {
     DocumentChooser.close(d);
+    release();
+  }
+
+  /** Recycles the thumbnails the dialog showed, and notes the release (a `picker` event). Main thread. */
+  private void release() {
+    AgentEvents.note("picker", "thumbnails released: " + thumbs.size());
     for (Bitmap b : thumbs) b.recycle();
     thumbs.clear();
   }

@@ -40,7 +40,8 @@ def main():
                      "resume 5", "destroy 5", "focus 5 true",
                      "dialogFocus true", "result 7 started data=true",
                      "resume 7", "destroy 7", "focus 7 true",
-                     # Late: its dialog is hidden 300 ms after it posts it, while stopped under Cover: Cover has the focus back.
+                     # Late: its dialog is made on another looper 500 ms after its stop, and apksim hides it there; Cover, which
+                     # had the focus, has it back at its check (3 s).
                      "cover focus true", "cover focus false", "cover focus true", "cover check true",
                      "resume 8", "done"])
     if actual != expected:

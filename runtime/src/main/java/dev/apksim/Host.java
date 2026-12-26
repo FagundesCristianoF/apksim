@@ -1934,14 +1934,26 @@ public class Host {
    * Before the first traversal View.getHandler() can still be null despite an assigned parent.
    */
   private static void setSecondaryWindowVisible(View r, boolean visible) {
+    setSecondaryWindowVisible(r, visible, false);
+  }
+
+  /**
+   * As above; with refocus, the topmost visible window then gets the focus (see hideLateWindows). On another looper the
+   * hide is posted asynchronously, so a sync barrier on that queue (a traversal in progress) cannot hold it back, and the
+   * focus is posted to the main looper after it: the focus is taken from a window that is still shown otherwise.
+   */
+  private static void setSecondaryWindowVisible(View r, boolean visible, boolean refocus) {
     if (!(r.getParent() instanceof ViewRootImpl root)) return;
     android.os.Handler owner = org.robolectric.util.ReflectionHelpers.getField(root, "mHandler");
     if (owner != null && owner.getLooper() != Looper.myLooper()) {
-      owner.post(() -> {
+      android.os.Handler hide = refocus ? android.os.Handler.createAsync(owner.getLooper()) : owner;
+      hide.post(() -> {
         if (r.getParent() == root) setChildWindowVisible(r, visible);
+        if (refocus) new android.os.Handler(Looper.getMainLooper()).post(ShadowSimWindowManagerImpl::focusTop);
       });
     } else {
       setChildWindowVisible(r, visible);
+      if (refocus) ShadowSimWindowManagerImpl.focusTop();
     }
   }
 
@@ -1958,18 +1970,16 @@ public class Host {
     if (roots.equals(lastRoots)) return;
     List<View> before = lastRoots;
     lastRoots = new ArrayList<>(roots);
-    boolean hid = false;
     for (View r : roots) {
       if (before.contains(r)) continue;
       Activity a = TestActivities.activityOf(r);
       if (a == null || !isStopped(a) || a.getWindow() == null || a.getWindow().peekDecorView() == r) continue;
       if (r.getLayoutParams() instanceof WindowManager.LayoutParams lp && lp.type == 2005) continue;  // TYPE_TOAST (deprecated name)
-      setSecondaryWindowVisible(r, false);
-      hid = true;
+      // A hidden window keeps the focus it took when it was added, and no window is then focused (the activity in front
+      // stays without it): the topmost visible window gets it, as windowsInOrder gives it after an arrangement. That is
+      // after the hide, which a dialog on another looper does itself, later.
+      setSecondaryWindowVisible(r, false, true);
     }
-    // A hidden window keeps the focus it took when it was added, and no window is then focused (the activity in front
-    // stays without it): the topmost visible window gets it, as windowsInOrder gives it after an arrangement.
-    if (hid) ShadowSimWindowManagerImpl.focusTop();
   }
 
   private static void setChildWindowVisible(View r, boolean visible) {

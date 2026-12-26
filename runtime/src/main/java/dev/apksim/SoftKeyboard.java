@@ -102,6 +102,9 @@ final class SoftKeyboard {
       imeRoot = target;
       SimWindow.showKeyboard(height);
     }
+    // The explicit show holds until the keyboard is up: from then on the window's own requested insets say whether it
+    // asks, so an app that hides the keyboard through either API is obeyed (shownBy would keep it up otherwise).
+    if (wanted && c == shownBy) shownBy = null;
     if (wanted && !shown) {
       shown = true;
       AgentEvents.note("ime", "shown");

@@ -417,6 +417,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `check-launch-locale.sh` (the Mac and the image: `testapks/locale-fixture`, which logs its locale and a string in its
   Application's onCreate, launched with `--locale pt-BR`, `--locale pt` and `-Dapksim.locale`; the locale is in effect there; then the app's own
   locale, set by a launch (`-Dlocalefixture.setLocale`) and kept by the slot for the next, which wins over `--locale`),
+  `check-live-locale.py` (ci-smoke's `fixtures` lane: the same fixture with `-Dlocalefixture.live=pt-BR+clear`, kept up, a live
+  `locale fr-FR` keeps the app's own pt-BR and the app falls back to fr-FR when it clears it),
+  `check-soft-keyboard.py` (ci-smoke's `fixtures` lane: `testapks/keyboard-fixture`, `keyboard show` raises the keyboard, the
+  app's own hide takes it down for good),
+  `check-picker-back.py` (ci-smoke's settle session: Back on the on-screen picker closes it, answers cancelled and releases
+  its thumbnails, a `picker` event),
   `replaced-class-check.sh` (the same places: `testapks/replaced-class-fixture`, the framework's subclasses of classes whose
   shadow apksim replaces, GLSurfaceView with and without `--gles on`, an app's own EGL code at
   `--max-fps 10`, what a SurfaceView's callbacks hear and when, what views show of EGL's frames where there is a real GLES, a movie

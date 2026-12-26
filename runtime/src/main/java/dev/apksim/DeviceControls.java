@@ -685,6 +685,10 @@ final class DeviceControls {
         // locale fr-FR
         if (a.length < 2) return app.getResources().getConfiguration().getLocales().toLanguageTags();
         deviceLocale = Locale.forLanguageTag(a[1]);
+        // An app's own locale (LocaleManager) is in effect: the device's changes under it, and the app keeps its own. The
+        // app gets the device's locale back when it clears its own (ShadowSimLocaleManager.applyPending).
+        LocaleList own = ShadowSimLocaleManager.stored(app.getPackageName());
+        if (own != null && !own.isEmpty()) return "ok, the app's own locale " + own.get(0).toLanguageTag() + " stays";
         return changeLocale(a[1], before);
       }
       case "fontscale" -> {

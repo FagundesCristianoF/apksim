@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 
@@ -134,8 +137,9 @@ public class Client extends Activity {
   public static class DialogPage extends Page {}
 
   /**
-   * Stopped under {@link Cover}, it posts a dialog 500 ms after its onStop, as a late callback does. The dialog is hidden
-   * 300 ms later, and Cover, which had the focus before the dialog came, must have it back.
+   * Stopped under {@link Cover}, it posts a dialog 500 ms after its onStop, as a late callback does, and the dialog is
+   * made and shown on a thread of its own (its own looper), which then holds for 300 ms. Nothing hides it here: apksim
+   * hides a stopped activity's late window, and Cover, which had the focus before the dialog came, must have it back.
    */
   public static class Late extends Activity {
     @Override protected void onCreate(Bundle saved) {
@@ -146,8 +150,12 @@ public class Client extends Activity {
     @Override protected void onStop() {
       super.onStop();
       getWindow().getDecorView().postDelayed(() -> {
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Late").setMessage("Posted after stop").show();
-        getWindow().getDecorView().postDelayed(dialog::hide, 300);  // hidden, not dismissed: the window stays
+        HandlerThread thread = new HandlerThread("late-dialog");
+        thread.start();
+        new Handler(thread.getLooper()).post(() -> {
+          new AlertDialog.Builder(this).setTitle("Late").setMessage("Posted after stop").show();
+          SystemClock.sleep(300);
+        });
       }, 500);
     }
 
@@ -158,7 +166,7 @@ public class Client extends Activity {
     }
   }
 
-  /** The activity on top while {@link Late} posts its dialog: it logs its focus, and checks it when it is done. */
+  /** The activity on top while {@link Late} posts its dialog: it logs its focus, and checks it 3 s after its start. */
   public static class Cover extends Activity {
     @Override protected void onCreate(Bundle saved) {
       super.onCreate(saved);
@@ -166,7 +174,7 @@ public class Client extends Activity {
         note("cover check " + hasWindowFocus());
         setResult(RESULT_OK);
         finish();
-      }, 1500);
+      }, 3000);
     }
 
     @Override public void onWindowFocusChanged(boolean focus) {

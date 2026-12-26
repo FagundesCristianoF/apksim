@@ -368,6 +368,8 @@ thread.
 `keyboard soft on|off` / `keyboard show|hide` (`SoftKeyboard`): as in the iOS Simulator a hardware keyboard counts as
 connected, so no soft keyboard by default; with it on (Device > Software Keyboard Cmd+K, `--soft-keyboard`) a focused
 text field raises a drawn keyboard and the app gets real IME insets (imePadding/adjustResize), Back closes it first.
+An explicit `keyboard show` holds only until the keyboard is up: the app's own hide, through either API, then takes it down
+for good (`scripts/check-soft-keyboard.py`, testapks/keyboard-fixture).
 If a transparent editor opens while the keyboard is up, `SoftKeyboard.tick` removes the IME source from
 the previous window and installs it on the new one. Tick, show and hide use the same focusable window search as
 keys, skipping `FLAG_ALT_FOCUSABLE_IM` too. A plain confirmation alert takes keys but leaves the keyboard
@@ -563,7 +565,9 @@ is answered `ok`, so a client may always send it. `scripts/drive.py` reads `APKS
 The app's own locale (`LocaleManager.setApplicationLocales`, which AppCompat calls on API 33+) is the `locale` change for
 the app's package only (`ShadowSimLocaleManager`): its configuration and activities change, posted on the main
 looper, and an empty list returns to the device's locale (`--locale` at launch, else the last `locale` command). Setting
-the locale already in effect does nothing. A request made in the app's Application.onCreate, before the controls exist,
+the locale already in effect does nothing. While the app has its own locale, a `locale` change moves only the device's (what
+`LocaleManager.getSystemLocales` reports): the app keeps its own, and clearing it falls back to the device's
+(`scripts/check-live-locale.py`). A request made in the app's Application.onCreate, before the controls exist,
 is kept (the latest one; an empty list replaces it) and applied once they do, when the constructor posts it; an in-process
 `restart` keeps the same controls. Test runs keep Robolectric's store-only behaviour.
 The list is also kept in the slot, in `<slot>.device/app-locales.properties` (by package; the last writer wins; written
