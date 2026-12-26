@@ -192,6 +192,7 @@ final class AppInfo {
     boolean[] seenUsesSdk = {false};
     boolean[] hasQueriesOrAll = {false};
     Boolean[] appBackInvoked = {null};
+    boolean[] backInvokedRef = {false};  // a flag that is a resource: the package parser resolves it (see below)
     Map<String, Boolean> activityBackInvoked = new LinkedHashMap<>();
     Map<String, String> aliasBackInvoked = new LinkedHashMap<>();  // alias to its target, for the flag
     Map<String, ActivityEntry> activities = new LinkedHashMap<>();
@@ -234,7 +235,8 @@ final class AppInfo {
             if (p != null && !p.isEmpty()) processRef[0] = p;
             if (f != null && !f.isEmpty()) appFactoryRef[0] = fullName(pkgRef[0], f);
             if (n != null && !n.isEmpty()) appNameRef[0] = fullName(pkgRef[0], n);
-            appBackInvoked[0] = boolAttr(attrs.get(NS + "enableOnBackInvokedCallback"), arsc);
+            appBackInvoked[0] = boolAttr(attrs.get(NS + "enableOnBackInvokedCallback"));
+            backInvokedRef[0] |= isRef(attrs.get(NS + "enableOnBackInvokedCallback"));
             addSeed(seeds, pkgRef[0], f);
             addSeed(seeds, pkgRef[0], n);
           }
@@ -261,7 +263,8 @@ final class AppInfo {
             String full = fullName(pkgRef[0], n);
             ActivityEntry entry = new ActivityEntry(full, attrs.getOrDefault(NS + "enabled", ""), attrs.getOrDefault(NS + "targetActivity", ""));
             // The framework reads the attribute for activities only: an alias takes its target's flag (below).
-            Boolean backInvoked = tag.equals("activity") ? boolAttr(attrs.get(NS + "enableOnBackInvokedCallback"), arsc) : null;
+            Boolean backInvoked = tag.equals("activity") ? boolAttr(attrs.get(NS + "enableOnBackInvokedCallback")) : null;
+            if (tag.equals("activity")) backInvokedRef[0] |= isRef(attrs.get(NS + "enableOnBackInvokedCallback"));
             if (backInvoked != null) activityBackInvoked.put(full, backInvoked);
             if (tag.equals("activity-alias") && !entry.targetActivity.isEmpty()) {
               aliasBackInvoked.put(full, fullName(pkgRef[0], entry.targetActivity));
@@ -314,9 +317,12 @@ final class AppInfo {
       Boolean target = activityBackInvoked.get(alias.getValue());
       if (target != null) activityBackInvoked.put(alias.getKey(), target);
     }
+    // A resource-valued flag is left to the package parser (ManifestProperties.backInvoked): the resource's value depends on
+    // the configuration the device resolves it with, which this file's resources.arsc reader (Arsc) does not choose.
+    ManifestProperties.BackInvoked backInvoked = backInvokedRef[0] ? null
+        : new ManifestProperties.BackInvoked(appBackInvoked[0], Map.copyOf(activityBackInvoked));
     parsed = new ParsedManifest(apk, manifest, pkgRef[0], appNameRef[0], processRef[0], appFactoryRef[0], minSdk[0],
-        targetSdk[0], List.copyOf(receivers), hasQueriesOrAll[0],
-        new ManifestProperties.BackInvoked(appBackInvoked[0], Map.copyOf(activityBackInvoked)));
+        targetSdk[0], List.copyOf(receivers), hasQueriesOrAll[0], backInvoked);
 
     if (needWrite && xml != null) {
       // Written beside it and renamed: processes started together (instrument.py --isolate) read it while others write.
@@ -495,11 +501,16 @@ final class AppInfo {
     return best;
   }
 
-  /** A boolean attribute's value: a literal, or a resource of the APK (`@0x7f...`); else null. */
-  private static Boolean boolAttr(String s, Resources arsc) {
+  /** A boolean attribute's literal value; null when it is unset or a resource reference (see isRef). */
+  private static Boolean boolAttr(String s) {
     if ("true".equals(s) || "false".equals(s)) return Boolean.parseBoolean(s);
-    Long v = s == null ? null : intAttr(s, arsc);
+    Long v = s == null || isRef(s) ? null : intAttr(s, null);
     return v == null ? null : v != 0;
+  }
+
+  /** Whether an attribute is a resource reference (Axml prints it as `@0x7f...`), not a literal. */
+  private static boolean isRef(String s) {
+    return s != null && s.startsWith("@");
   }
 
   /** An integer attribute's value: a literal, or a resource of the APK (Axml prints its id as `@0x7f...`); else null. */

@@ -10,4 +10,10 @@ public class Second extends Activity {
     Log.i(Main.TAG, "second onBackPressed");
     super.onBackPressed();
   }
+
+  @Override
+  protected void onDestroy() {
+    Log.i(Main.TAG, "second destroyed");
+    super.onDestroy();
+  }
 }

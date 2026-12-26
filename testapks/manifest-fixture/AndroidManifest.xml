@@ -38,6 +38,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <!-- Its flag is a resource: the value a device's configuration resolves (values-v34), not the default one. -->
+        <activity android:name=".ResourceBack" android:exported="false" android:enableOnBackInvokedCallback="@bool/back_opt" />
         <activity android:name=".OtherActivity" android:process=":other" android:exported="false" />
 
         <provider android:name=".TwoNames" android:exported="false"

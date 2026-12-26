@@ -80,7 +80,9 @@ keyboard_case() {  # COMMAND NAME
 }
 
 # A back swipe's preview (`backgesture start`) in the opted-in Second activity: its onBackPressed override is not what
-# Back runs there, so the preview answers the activity under it (target=activity), not the app.
+# Back runs there, so the preview answers the activity under it (target=activity), not the app. Cancelled, the preview
+# leaves Second in place: a Back after it returns from Second (Second destroyed) without the override. Both lines are
+# logged with Log.i, so the container needs APKSIM_LOGCAT=1 (the negative check would pass without the logs).
 gesture_case() {
   local log="$OUT/gesture.log" i answer
   cp "$APK" "$OUT/back-fixture.apk"
@@ -92,11 +94,20 @@ gesture_case() {
   for i in $(seq 1 120); do grep -q 'ready dropdown open=true' "$log" 2>/dev/null && break; sleep 0.5; done
   drive 'tap-text Open second' 'wait 1500' >/dev/null
   answer=$(drive 'backgesture start 300 900 left')
-  drive 'backgesture cancel' >/dev/null
+  drive 'backgesture cancel' 'wait 800' >/dev/null
   if [[ "$answer" == *"target=activity"* ]]; then
     echo "ok   gesture: an opted-in activity's back preview answers the activity under it ($answer)"
   else
     echo "FAIL gesture: an opted-in activity's back preview: $answer (expected target=activity)" >&2; fail=1
+  fi
+  # After the cancelled preview, a Back returns from Second without its onBackPressed (the default callback does not call it).
+  drive back 'wait 1500' >/dev/null
+  if grep -q 'second onBackPressed' "$log"; then
+    echo "FAIL gesture: Back after a cancelled preview called Second's onBackPressed" >&2; fail=1
+  elif ! grep -q 'second destroyed' "$log"; then
+    echo "FAIL gesture: Back after a cancelled preview did not return from Second" >&2; fail=1
+  else
+    echo "ok   gesture: Back after a cancelled preview returned from Second without its onBackPressed"
   fi
   drive quit >/dev/null 2>&1 || true
   wait 2>/dev/null || true

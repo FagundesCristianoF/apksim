@@ -229,7 +229,7 @@ app_key_back() {
   # the back fixture checks Back with an open dropdown, an opted-in preview and the soft keyboard (scripts/back-fixture-check.sh).
   APKSIM="docker run --rm --platform $PLATFORM -p 127.0.0.1:7490:7490 -v $OUT:/work $IMAGE" OUTDIR="$OUT" \
     "$ROOT/scripts/key-back-check.sh" "$APK" 7490
-  APKSIM="docker run --rm --platform $PLATFORM -p 127.0.0.1:7491:7491 -v $OUT:/work $IMAGE" OUTDIR="$OUT" \
+  APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -p 127.0.0.1:7491:7491 -v $OUT:/work $IMAGE" OUTDIR="$OUT" \
     "$ROOT/scripts/back-fixture-check.sh" 7491
 }
 run_lanes "first::app_first_checks" "splits::app_split_and_overlay" "manifest::app_manifest_and_late" "replaced::app_replaced_class" "nativeactivity::app_native_activity" "back::app_key_back"

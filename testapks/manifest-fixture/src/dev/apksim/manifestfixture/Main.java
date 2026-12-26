@@ -110,9 +110,12 @@ public class Main extends Activity {
         + ", meta-data " + (alias.metaData == null ? null : alias.metaData.get(PKG + ".alias")));
     // The back-callback flags (hidden API: apksim's android-all has them, the device's SDK does not name them).
     Facts.say("backInvoked.application", backInvoked(pm.getApplicationInfo(PKG, 0)));
-    for (String c : new String[] {"LowLauncher", "Main", "Alias", "OtherActivity"}) {
+    for (String c : new String[] {"LowLauncher", "Main", "Alias", "OtherActivity", "ResourceBack"}) {
       Facts.say("backInvoked." + c, backInvoked(pm.getActivityInfo(new ComponentName(PKG, PKG + "." + c), 0)));
     }
+    // The same bool the resource-valued flag names, as this app's configuration resolves it.
+    int back = getResources().getIdentifier("back_opt", "bool", PKG);
+    Facts.say("resource bool", back == 0 ? "missing" : getResources().getBoolean(back));
     Intent launch = pm.getLaunchIntentForPackage(PKG);
     Facts.say("launch intent", launch == null ? null : launch.getComponent().getShortClassName());
     StringBuilder order = new StringBuilder();
