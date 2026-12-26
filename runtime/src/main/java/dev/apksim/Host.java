@@ -558,6 +558,7 @@ public class Host {
         emptySince = 0;
         lastFinished = null;  // only the exit line needs it, once nothing is left
         List<View> roots = rootViews();
+        hideLateWindows(roots);  // before anything draws or takes input this turn
         syncWindowPositions(roots);
         // A frame is drawn at a vsync (the Choreographer's, which this turn ran) or when none is pending (a window dirtied
         // outside a traversal: a TextureView's picture). Not on a turn between: input dispatched at a turn's start
@@ -1911,18 +1912,46 @@ public class Host {
     // Only those hidden here are shown again: a dialog the app hid (Dialog.hide) stays hidden.
     for (View r : rootViews()) {
       if (r == decor || TestActivities.activityOf(r) != a) continue;
-      // A secondary window can have its own looper. Queue both hide and restore there, in order,
-      // and ignore delayed work if the view has since detached or acquired a different root.
-      // Before the first traversal View.getHandler() can still be null despite an assigned parent.
-      if (!(r.getParent() instanceof ViewRootImpl root)) continue;
-      android.os.Handler owner = org.robolectric.util.ReflectionHelpers.getField(root, "mHandler");
-      if (owner != null && owner.getLooper() != Looper.myLooper()) {
-        owner.post(() -> {
-          if (r.getParent() == root) setChildWindowVisible(r, visible);
-        });
-      } else {
-        setChildWindowVisible(r, visible);
-      }
+      setSecondaryWindowVisible(r, visible);
+    }
+  }
+
+  /**
+   * A secondary window (a dialog, a popup) shown or hidden on the looper that owns it: it can have its own looper, so
+   * the change is queued there, in order, and ignored if the view has since detached or acquired a different root.
+   * Before the first traversal View.getHandler() can still be null despite an assigned parent.
+   */
+  private static void setSecondaryWindowVisible(View r, boolean visible) {
+    if (!(r.getParent() instanceof ViewRootImpl root)) return;
+    android.os.Handler owner = org.robolectric.util.ReflectionHelpers.getField(root, "mHandler");
+    if (owner != null && owner.getLooper() != Looper.myLooper()) {
+      owner.post(() -> {
+        if (r.getParent() == root) setChildWindowVisible(r, visible);
+      });
+    } else {
+      setChildWindowVisible(r, visible);
+    }
+  }
+
+  /** The window list of the last loop turn, which hideLateWindows compares with the next. */
+  private static List<View> lastRoots = List.of();
+
+  /**
+   * A dialog or popup an app adds after its activity stopped (an answer that arrives late opens one) is hidden as the
+   * others were: setWindowVisible hides a stopped activity's windows only at the stop, so this one would show, take the
+   * focus and the touches over the activity in front. Looked at only when the window list changed. Not a toast, not a
+   * window of an application context (no activity), and not the activity's own decor, which arrange sets.
+   */
+  private static void hideLateWindows(List<View> roots) {
+    if (roots.equals(lastRoots)) return;
+    List<View> before = lastRoots;
+    lastRoots = new ArrayList<>(roots);
+    for (View r : roots) {
+      if (before.contains(r)) continue;
+      Activity a = TestActivities.activityOf(r);
+      if (a == null || !isStopped(a) || a.getWindow() == null || a.getWindow().peekDecorView() == r) continue;
+      if (r.getLayoutParams() instanceof WindowManager.LayoutParams lp && lp.type == 2005) continue;  // TYPE_TOAST (deprecated name)
+      setSecondaryWindowVisible(r, false);
     }
   }
 

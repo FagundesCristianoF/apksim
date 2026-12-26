@@ -414,7 +414,8 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `testapks/manifest-fixture` against its `expected.txt`, for two processes' names, four in a test run, and a
   provider's constructor that fails the second time failing the run),
   `check-launch-locale.sh` (the Mac and the image: `testapks/locale-fixture`, which logs its locale and a string in its
-  Application's onCreate, launched with `--locale pt-BR`, `--locale pt` and `-Dapksim.locale`; the locale is in effect there),
+  Application's onCreate, launched with `--locale pt-BR`, `--locale pt` and `-Dapksim.locale`; the locale is in effect there; then the app's own
+  locale, set by a launch (`-Dlocalefixture.setLocale`) and kept by the slot for the next, which wins over `--locale`),
   `replaced-class-check.sh` (the same places: `testapks/replaced-class-fixture`, the framework's subclasses of classes whose
   shadow apksim replaces, GLSurfaceView with and without `--gles on`, an app's own EGL code at
   `--max-fps 10`, what a SurfaceView's callbacks hear and when, what views show of EGL's frames where there is a real GLES, a movie
@@ -461,7 +462,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `libvp9enc.so` with `vp9enc_check.c`; `libaudioenc.so` with `native/linux/opusenc_check.c`: a tone per channel decoded
   back with libopus within 0.5% of its pitch, 1 dB of its level and 30 dB SINAD, each packet's TOC, the rate on noise,
   `OPUSENC_MIN_SNR=99` failing, only JNI exports and no libopus linked; serve-and-beam.md "Opus"), `network-check.sh` and
-  `network-fixture.py` (record, replay and conditions against the test app, see "Network"), `package-release.sh`,
+  `network-fixture.py` (record, replay and conditions against the test app, see "Network"; with airplane mode: `network airplane-off` leaves the conditions when airplane mode is not on, and gives back the ones `offline` replaced), `package-release.sh`,
   `sign-macos-check.py` (offline tests for ticket retries, header detection, submission failures, entitlements and what signing may take away),
   `sign-macos.py` and `notarize-release.sh` (Developer ID signing, notarization and verification, releases-and-linux.md),
   `release-local.sh` (a release's signing, draft and Homebrew cask on the owner's Mac; the same file, "Signing on the owner's Mac";

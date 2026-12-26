@@ -140,7 +140,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   and popups hide with it (a destroyed activity's leaked ones are removed: `Host.destroyActivity`, as
   `WindowManagerGlobal.closeAll`, issue 614; not for configuration-change recreates), and a hidden window is
   FLAG_NOT_TOUCHABLE meanwhile (Robolectric's UiAutomation injection reads only that, and ranks dialogs above every
-  activity window). Before, a rotation left the whole stack resumed,
+  activity window). A dialog or popup added after its activity stopped is hidden the same way at the next loop turn (`Host.hideLateWindows`, only when the window list changed; a toast, a window of an application context and the activity's own decor are left out): `setWindowVisible` hides a stopped activity's windows only at the stop, so a late one showed over the activity in front and took its focus and touches. It shows again with the activity. Before, a rotation left the whole stack resumed,
   and finishing the top of a recreated stack left nothing on screen. In test runs a finish only brings activities
   up (a test may have launched several side by side), and UiDevice rotation restores each activity's own state
   (Robolectric's instrumentation recreates ActivityScenario's activities itself on `setQualifiers`).
