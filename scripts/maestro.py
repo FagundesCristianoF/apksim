@@ -482,13 +482,21 @@ def classes_for(apk, state):
         # to another APK's folder) is never followed: None, and the run translates its classes in its own home.
         if any(p.is_symlink() for p in (writable, writable.parent, root)):
             return None
-        prune_kept(root, name)
-        writable.mkdir(parents=True, exist_ok=True)
-        os.utime(writable.parent)  # the mtime is the time of the last run: prune_kept reads it
-        # Held shared until the process ends: a prune by another run skips this folder. O_NOFOLLOW: a link is an error.
-        lock = os.open(writable.parent / RUN_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
-        fcntl.flock(lock, fcntl.LOCK_SH)
-        HELD.append(lock)
+        root.mkdir(parents=True, exist_ok=True)
+        # The root lock (exclusive) covers the prune and this run's shared lock: a prune by another run cannot select
+        # this run's folder between its start and its lock. It is released when the descriptor closes, after the lock.
+        root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(root_fd, fcntl.LOCK_EX)
+            prune_kept(root, name)
+            writable.mkdir(parents=True, exist_ok=True)
+            os.utime(writable.parent)  # the mtime is the time of the last run: prune_kept reads it
+            # Held shared until the process ends: a prune by another run skips this folder. O_NOFOLLOW: a link is an error.
+            lock = os.open(writable.parent / RUN_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            HELD.append(lock)
+        finally:
+            os.close(root_fd)
         return writable.resolve(), (state / "cache" / "classes").resolve()
     except OSError as e:
         print(f"apksim maestro: the translated classes are not kept ({root}: {e.strerror}): the run translates them",

@@ -134,6 +134,55 @@ def extra(tmp, apk1):
                                                   f"(left: {[n[:1] for n in left]})")
 
 
+def race(tmp):
+    """A run's start racing another run's prune. The prune selects an APK's folder that no run holds (it has no run.lock
+    yet) and pauses before removing it; a run of that APK starts meanwhile. The start must wait for the prune, and the
+    folder it returns must survive with its lock held (the lock's file is not removed under it)."""
+    import threading
+    state = tmp / "race" / "work"
+    root = state / "cache" / "maestro-classes"
+    apk_a, apk_b = tmp / "race-a.apk", tmp / "race-b.apk"
+    apk_a.write_bytes(b"race app a")
+    apk_b.write_bytes(b"race app b")
+    folder_a = root / hashlib.sha256(b"race app a").hexdigest()
+    (folder_a / "classes" / "rt2").mkdir(parents=True)
+    (folder_a / "classes" / "rt2" / "App.pack").write_bytes(b"a")
+    old = time.time() - 20 * 86400
+    os.utime(folder_a, (old, old))  # last run 20 days ago: the prune of B selects it
+    selected, release = threading.Event(), threading.Event()
+    real = maestro.shutil
+
+    def paused_rmtree(path, ignore_errors=False):
+        if Path(path) == folder_a:  # the prune has selected A's folder: pause before removing it
+            selected.set()
+            release.wait(5)
+        real.rmtree(path, ignore_errors=ignore_errors)
+
+    out = {}
+    maestro.shutil = types.SimpleNamespace(rmtree=paused_rmtree, which=real.which)
+    try:
+        b = threading.Thread(target=lambda: out.__setitem__("b", maestro.classes_for(apk_b, state)))
+        b.start()
+        check(selected.wait(5), "the prune of another run selects the 20-day-old folder (race set up)")
+        a = threading.Thread(target=lambda: out.__setitem__("a", maestro.classes_for(apk_a, state)))
+        a.start()
+        a.join(1)  # a start that is not waiting for the prune has returned by now
+        release.set()
+        b.join(10)
+        a.join(10)
+    finally:
+        maestro.shutil = real
+        release.set()
+    check(out.get("b") is not None, "the pruning run gets its own classes folder")
+    got = out.get("a")
+    check(got is not None, "a run started during another run's prune gets its classes folder")
+    if got is not None:
+        writable_a = got[0]
+        check(writable_a.is_dir(), "the folder a run holds is not removed under it")
+        check((writable_a.parent / maestro.RUN_LOCK).is_file(),
+              "the lock file of a run is not removed under it (the run holds it, so the prune skips the folder)")
+
+
 async def run(tmp):
     startup = tmp / "work"
     seed = startup / "cache" / "classes"
@@ -190,6 +239,7 @@ def main():
     tmp = Path(tempfile.mkdtemp(prefix="apksim-maestro-classes-")).resolve()
     try:
         asyncio.run(run(tmp))
+        race(tmp)
     except Exception as e:  # e.g. an older maestro.py without classes_for: a failure, said as one
         check(False, f"the maestro run failed: {e!r}")
     finally:

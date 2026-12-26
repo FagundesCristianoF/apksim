@@ -461,7 +461,9 @@ which only its own later flows load (the same code, so nothing it could not do a
 there that a maestro run reads; that is the same for normal launches and not changed here. The APK is hashed in full at
 each run (launcher and `maestro.py`): a cache keyed by size and time would trust a rewritten file with the same size and
 time, so it stays. `scripts/maestro-classes-check.py` (CI quick check) runs the `maestro.py` side without Maestro (the
-pruning, a split folder, an unwritable state folder included); `scripts/check-class-cache-hints.sh` (CI quick check) runs
+pruning, a split folder, an unwritable state folder included, and a run's start racing another run's prune: the start waits
+for the prune, which holds the exclusive root lock in `cache/maestro-classes` until the run holds its own shared lock);
+`scripts/maestro-launcher-check.py` (CI quick check) checks the arguments the launcher's `maestro` case gives it (`--startup-cache` only with this install's AOT cache); `scripts/check-class-cache-hints.sh` (CI quick check) runs
 the launcher's side with a fake JVM and ClassCache's side in `ClassCacheMaestroCheck`; `check-sandbox-writes.sh` checks
 the sandbox's side on a Mac. The app's data, sdcard, logs and browser stay in the temporary home and are removed with it.
 
