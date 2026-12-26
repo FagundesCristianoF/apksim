@@ -70,6 +70,9 @@ async def start(tmp, apk, startup, name):
     return device, classes
 
 
+HELD = []  # shared locks taken by this check, as a run takes them
+
+
 def extra(tmp, apk1):
     """The cases beside the wiring: a split APK, a state folder that cannot be written, and the 14-day pruning."""
     startup = tmp / "work"
@@ -80,6 +83,14 @@ def extra(tmp, apk1):
     (ro / "cache").mkdir(parents=True)
     (ro / "cache" / "maestro-classes").write_text("not a folder")  # mkdir fails for any user, root included
     check(maestro.classes_for(apk1, ro) is None, "a state folder that cannot be written gets no kept classes, and no error")
+    if hasattr(os, "geteuid") and os.geteuid() != 0:  # root writes anywhere, so the mode is no test for it
+        locked = tmp / "chmod-readonly"
+        (locked / "cache").mkdir(parents=True)
+        (locked / "cache").chmod(0o555)
+        try:
+            check(maestro.classes_for(apk1, locked) is None, "a read-only state folder (mode 555) gets no kept classes, and no error")
+        finally:
+            (locked / "cache").chmod(0o755)
     root = startup / "cache" / "maestro-classes"
     old, fresh, other, outside = "c" * 64, "e" * 64, "keep-me", "d" * 64
     for name in (old, fresh, other):
@@ -102,6 +113,25 @@ def extra(tmp, apk1):
     check((root / outside).is_symlink() and (target / "file").read_text() == "untouched",
           "a link in the maestro-classes folder is not followed, and its target is untouched")
     check((root / hashlib.sha256(b"third app").hexdigest() / "classes").is_dir(), "the run's own folder is made")
+    # Retention by size, past the cap: the least recently run go first, but a folder a run holds (its lock taken shared) is
+    # kept at any age, and the run's own folder is kept.
+    import fcntl
+    big = tmp / "size" / "cache" / "maestro-classes"
+    now = time.time()
+    folders = {"1" * 64: (20 * day, True), "2" * 64: (day, False), "3" * 64: (3600, False), "4" * 64: (60, False)}
+    for name, (age, held) in folders.items():
+        (big / name).mkdir(parents=True)
+        (big / name / "pack").write_bytes(b"x" * 1000)
+        (big / name / "run.lock").write_bytes(b"")
+        os.utime(big / name, (now - age, now - age))
+        if held:
+            fd = os.open(big / name / "run.lock", os.O_RDONLY)
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            HELD.append(fd)
+    maestro.prune_kept(big, "4" * 64, 2500)
+    left = sorted(p.name for p in big.iterdir())
+    check(left == sorted(["1" * 64, "4" * 64]), "past the size cap, the least recently run go first and a folder in use stays "
+                                                  f"(left: {[n[:1] for n in left]})")
 
 
 async def run(tmp):
@@ -121,6 +151,8 @@ async def run(tmp):
     try:
         d1, (w1, s1) = await start(tmp, apk1, startup, "home1")
         check(snapshot(seed) == seed_before, "a maestro run leaves the launcher's cache/classes unchanged")
+        check(not (startup / "app.aot").exists() and w1.is_dir(),
+              "the run keeps its classes with no app.aot in the state folder (an AOT cache only adds the startup cache)")
         check((w1 / "rt2" / "App.pack").read_bytes() == b"first app", "the run's packs go to its own folder")
         check(not (tmp / "home1" / "cache" / "classes").is_symlink(), "the run's home holds no link to the launcher's classes")
         check(log.read_text().splitlines()[-1] == f"{w1} {s1}", "the launcher is told the own folder and the seed, not the inherited seed")

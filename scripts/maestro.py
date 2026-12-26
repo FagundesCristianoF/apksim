@@ -2,6 +2,7 @@
 """Run a Maestro test against an isolated, headless apksim device. Requires grpcio, adb and Maestro 2.2.0."""
 import argparse
 import asyncio
+import fcntl
 import hashlib
 import os
 import signal
@@ -455,6 +456,9 @@ async def transport(device, reader, writer):
 
 
 KEPT_DAYS = 14  # a maestro-classes folder of an APK not run for this long is removed at the next run
+KEPT_MAX_BYTES = 2 << 30  # all of them together: past this, the least recently run go first (never a folder in use)
+RUN_LOCK = "run.lock"  # in each folder: a run holds it shared while it runs, so no run's folder is removed under it
+HELD = []  # this process's shared locks, kept until it ends (the kernel releases them then)
 
 
 def classes_for(apk, state):
@@ -462,7 +466,8 @@ def classes_for(apk, state):
     The seed is the launcher's cache/classes under the state folder, only read. The writable folder is one per APK (its
     SHA-256) under cache/maestro-classes, so a volume on cache/ keeps it between runs and the next flow of the APK
     translates nothing it already has. An APK's folder holds no other APK's packs. Nothing is kept for an APK that is a
-    folder (split APKs), a link is on the way, or the state folder cannot be written: the run goes on without it."""
+    folder (split APKs), a link is on the way, or the state folder cannot be written: the run goes on without it.
+    Where the cache lives and how to clear it: docs/internals/adb.md "Translated classes"."""
     if not apk.is_file():  # a folder is a set of split APKs: they are translated in the run's own home
         return None
     root = state / "cache" / "maestro-classes"
@@ -480,6 +485,10 @@ def classes_for(apk, state):
         prune_kept(root, name)
         writable.mkdir(parents=True, exist_ok=True)
         os.utime(writable.parent)  # the mtime is the time of the last run: prune_kept reads it
+        # Held shared until the process ends: a prune by another run skips this folder. O_NOFOLLOW: a link is an error.
+        lock = os.open(writable.parent / RUN_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        HELD.append(lock)
         return writable.resolve(), (state / "cache" / "classes").resolve()
     except OSError as e:
         print(f"apksim maestro: the translated classes are not kept ({root}: {e.strerror}): the run translates them",
@@ -487,17 +496,59 @@ def classes_for(apk, state):
         return None
 
 
-def prune_kept(root, keep):
-    """Removes the folders of other APKs whose last run is older than KEPT_DAYS. Only real folders named by a SHA-256 are
-    removed, and a link is never followed (it is not a folder of the run's)."""
+def claim(folder):
+    """An exclusive lock on a folder no run holds: its fd, -1 for a folder with no lock file (never run with one), or None
+    while a run holds it or the lock cannot be opened (a link: kept, as it is not this run's to remove)."""
+    try:
+        fd = os.open(folder / RUN_LOCK, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return -1
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except OSError:  # BlockingIOError: a run holds it
+        os.close(fd)
+        return None
+
+
+def tree_size(folder):
+    """The bytes of the files under folder (links counted as links, not followed)."""
+    total = 0
+    for dirpath, _, names in os.walk(folder):
+        for name in names:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def prune_kept(root, keep, max_bytes=None):
+    """Removes the folders of other APKs that no run holds, whose last run is older than KEPT_DAYS, then, while all of them
+    are more than max_bytes (KEPT_MAX_BYTES), the least recently run. Only real folders named by a SHA-256 are removed, a
+    link is never followed (it is not a folder of the run's), and keep (this run's APK) is never removed."""
     if not root.is_dir():
         return
+    max_bytes = KEPT_MAX_BYTES if max_bytes is None else max_bytes
     cutoff = time.time() - KEPT_DAYS * 86400
-    for entry in root.iterdir():
-        if entry.name == keep or not re.fullmatch(r"[0-9a-f]{64}", entry.name) or entry.is_symlink() or not entry.is_dir():
+    folders = [e for e in root.iterdir() if not e.is_symlink() and e.is_dir()]
+    sizes = {e: tree_size(e) for e in folders}
+    total = sum(sizes.values())
+    removable = []  # (last run, folder, lock fd) of the folders no run holds
+    for entry in folders:
+        if entry.name == keep or not re.fullmatch(r"[0-9a-f]{64}", entry.name):
             continue
-        if entry.stat().st_mtime < cutoff:
+        fd = claim(entry)
+        if fd is not None:
+            removable.append((entry.stat().st_mtime, entry, fd))
+    for last, entry, fd in sorted(removable, key=lambda r: r[0]):
+        if last < cutoff or total > max_bytes:
             shutil.rmtree(entry, ignore_errors=True)
+            total -= sizes[entry]
+        if fd >= 0:
+            os.close(fd)  # also removed with its folder: the descriptor was the last reference to the file
 
 
 async def run(args):

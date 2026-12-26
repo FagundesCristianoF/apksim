@@ -436,7 +436,18 @@ seed, as beamed instances read their build's): `ClassCache` never writes it, and
 its own folder, `cache/maestro-classes/<SHA-256 of the APK>/classes` under the state folder (`--state-folder`, given
 whether or not the AOT cache fits, so the folder is kept without it), which is kept between runs (`APKSIM_MAESTRO_CLASSES`,
 `-Dapksim.maestroClasses`). Under `cache/`, the Linux image keeps it on the cache volume (docs/linux-docker.md). Before
-a run uses it, `maestro.py` removes the folders of other APKs unused for 14 days (real folders named by a SHA-256 only).
+a run uses it, `maestro.py` removes the folders of other APKs unused for 14 days (real folders named by a SHA-256 only), and then,
+while all the folders together are over `KEPT_MAX_BYTES` (2 GiB), the least recently run ones. A run holds its folder's
+`run.lock` shared until its process ends (`fcntl.flock`, `O_NOFOLLOW`), and a prune takes it exclusively, so a folder in use
+is never removed, at any age, and this run's own APK is never removed. The folder's mtime is the last run's start.
+Where it lives: the state folder above, under `cache/maestro-classes` (the Linux image: the cache volume). To clear it, remove
+`cache/maestro-classes` (or one APK's folder) while no run is going; a run that finds it gone translates again. Reuse depends
+on the build's runtime key (the jar), not on an `app.aot`: an `app.aot` that fits only adds `--startup-cache`, so a run without
+one still keeps and reuses its classes.
+A stop with SIGTERM (`Device.stop`) ends the JVM without `flush()`, so a maestro run registers a shutdown hook that saves what it
+translated since the last idle save (`apksim-class-cache-stop`, within flush's hash budget): a flow of 1.5 s keeps its classes.
+A read of the seed writes nothing: `Pack.open` touches only packs of the run's own folder (`ClassCacheSeedCheck` "look" and
+"stop", in `scripts/check-class-cache-hints.sh`, real ClassCache: the seed's bytes and times unchanged after a read).
 The sandbox allows that one folder (`MAESTRO_REAL` in the profile), only when its path has that shape, its name is the
 APK's SHA-256 (`shasum`, or `sha256sum` where there is none), and no link is on the way (the launcher and `maestro.py`
 never follow one: an APK under test can write its own folder, so it could replace it with a link to another APK's

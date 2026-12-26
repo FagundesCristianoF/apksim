@@ -91,4 +91,39 @@ classes() { "$JDK/bin/java" -cp "$JAR:$LIBS" -Dapksim.cacheRoot="$MS/cache" "$@"
   || { echo "FAIL: ClassCache reads a seed the launcher did not give" >&2; exit 1; }
 [[ "$(classes)" == "$MS/cache/classes -" ]] \
   || { echo "FAIL: an ordinary run's classes are not cacheRoot/classes: $(classes)" >&2; exit 1; }
+# The seed is only read: a pack aged ten minutes in it keeps its bytes and times through a read (owners) and a save into the
+# run's own folder, and the save lands there (ClassCacheSeedCheck: "make" saves the seed, "look" reads it and saves).
+SEEDCLS="$S/seed-state/cache/classes"
+"$JDK/bin/java" -cp "$JAR:$LIBS" -Dapksim.cacheRoot="$S/seed-state/cache" dev.apksim.ClassCacheSeedCheck make >/dev/null
+find "$SEEDCLS" -name rtcheck.pack | grep -q . || { echo "FAIL: ClassCacheSeedCheck made no seed pack" >&2; exit 1; }
+python3 -I -c 'import os, sys, time
+for d, _, fs in os.walk(sys.argv[1]):
+    for f in fs: os.utime(os.path.join(d, f), (time.time() - 600, time.time() - 600))' "$SEEDCLS"
+seed_snap() {
+  python3 -I -c 'import hashlib, os, sys
+for d, _, fs in sorted(os.walk(sys.argv[1])):
+    for f in sorted(fs):
+        p = os.path.join(d, f)
+        print(p, hashlib.sha256(open(p, "rb").read()).hexdigest(), os.stat(p).st_mtime_ns)' "$SEEDCLS"
+}
+SEED_BEFORE="$(seed_snap)"
+RUNCLS="$S/seed-run/cache/classes"
+OUT="$("$JDK/bin/java" -cp "$JAR:$LIBS" -Dapksim.maestroClasses="$RUNCLS" -Dapksim.maestroSeed="$SEEDCLS" dev.apksim.ClassCacheSeedCheck look)"
+[[ "$OUT" == *"HIT Lcheck/B;"* ]] || { echo "FAIL: ClassCache did not read the seed's pack: $OUT" >&2; exit 1; }
+[[ "$(seed_snap)" == "$SEED_BEFORE" ]] || { echo "FAIL: a maestro run changed the seed's files or their times" >&2; exit 1; }
+find "$RUNCLS" -name rtcheck.pack | grep -q . || { echo "FAIL: a maestro run saved nothing into its own folder" >&2; exit 1; }
+grep -aq 'Lcheck/C;' "$(find "$RUNCLS" -name rtcheck.pack | head -1)" || { echo "FAIL: the run's save is not in its own folder" >&2; exit 1; }
+# A maestro run stopped with SIGTERM saves what it translated since its last idle save (the shutdown hook), so a flow that
+# ends in a second and a half keeps its classes: an empty seed, one class, SIGTERM after READY, a pack in the run's folder.
+STOPCLS="$S/stop-run/cache/classes"; mkdir -p "$S/empty-seed"
+"$JDK/bin/java" -cp "$JAR:$LIBS" -Dapksim.maestroClasses="$STOPCLS" -Dapksim.maestroSeed="$S/empty-seed" \
+  dev.apksim.ClassCacheSeedCheck stop > "$S/stop.out" 2>&1 &
+STOP_PID=$!
+for _ in $(seq 100); do grep -q READY "$S/stop.out" 2>/dev/null && break; sleep 0.1; done
+sleep 1.5
+kill -TERM "$STOP_PID"
+for _ in $(seq 100); do kill -0 "$STOP_PID" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$STOP_PID" 2>/dev/null; then kill -KILL "$STOP_PID"; echo "FAIL: a maestro run did not stop within 10 s of SIGTERM" >&2; exit 1; fi
+wait "$STOP_PID" 2>/dev/null || true
+find "$STOPCLS" -name rtcheck.pack | grep -q . || { echo "FAIL: a maestro run stopped after 1.5 s kept no classes" >&2; exit 1; }
 echo "class cache hints: ok"
