@@ -11,6 +11,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import time
 import zipfile
 
 os.environ.setdefault("GRPC_ENABLE_FORK_SUPPORT", "0")
@@ -453,22 +454,50 @@ async def transport(device, reader, writer):
         writer.close()
 
 
-def classes_for(apk, startup_cache):
-    """The translated classes of a maestro run of this APK: (writable, seed). The seed is the launcher's own
-    cache/classes, only read. The writable folder is one per APK (its SHA-256) under the launcher's state folder, kept
-    between runs, so the next flow of the APK translates nothing it already has. An APK's folder holds no other APK's
-    packs, and the run's own home (deleted at its end) holds none of them."""
-    digest = hashlib.sha256()
-    with open(apk, "rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            digest.update(chunk)
-    writable = startup_cache / "maestro-classes" / digest.hexdigest() / "classes"
-    # A link on the way (the APK's own folder is writable by the app under test, which could replace it with a link to
-    # another APK's folder) is never followed: None, and the run translates its classes in its own home.
-    if any(p.is_symlink() for p in (writable, writable.parent, writable.parent.parent)):
+KEPT_DAYS = 14  # a maestro-classes folder of an APK not run for this long is removed at the next run
+
+
+def classes_for(apk, state):
+    """The translated classes of a maestro run of this APK: (writable, seed), or None when the run translates its own.
+    The seed is the launcher's cache/classes under the state folder, only read. The writable folder is one per APK (its
+    SHA-256) under cache/maestro-classes, so a volume on cache/ keeps it between runs and the next flow of the APK
+    translates nothing it already has. An APK's folder holds no other APK's packs. Nothing is kept for an APK that is a
+    folder (split APKs), a link is on the way, or the state folder cannot be written: the run goes on without it."""
+    if not apk.is_file():  # a folder is a set of split APKs: they are translated in the run's own home
         return None
-    writable.mkdir(parents=True, exist_ok=True)
-    return writable.resolve(), (startup_cache / "cache" / "classes").resolve()
+    root = state / "cache" / "maestro-classes"
+    try:
+        digest = hashlib.sha256()
+        with open(apk, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+        name = digest.hexdigest()
+        writable = root / name / "classes"
+        # A link on the way (the APK's own folder is writable by the app under test, which could replace it with a link
+        # to another APK's folder) is never followed: None, and the run translates its classes in its own home.
+        if any(p.is_symlink() for p in (writable, writable.parent, root)):
+            return None
+        prune_kept(root, name)
+        writable.mkdir(parents=True, exist_ok=True)
+        os.utime(writable.parent)  # the mtime is the time of the last run: prune_kept reads it
+        return writable.resolve(), (state / "cache" / "classes").resolve()
+    except OSError as e:
+        print(f"apksim maestro: the translated classes are not kept ({root}: {e.strerror}): the run translates them",
+              file=sys.stderr)
+        return None
+
+
+def prune_kept(root, keep):
+    """Removes the folders of other APKs whose last run is older than KEPT_DAYS. Only real folders named by a SHA-256 are
+    removed, and a link is never followed (it is not a folder of the run's)."""
+    if not root.is_dir():
+        return
+    cutoff = time.time() - KEPT_DAYS * 86400
+    for entry in root.iterdir():
+        if entry.name == keep or not re.fullmatch(r"[0-9a-f]{64}", entry.name) or entry.is_symlink() or not entry.is_dir():
+            continue
+        if entry.stat().st_mtime < cutoff:
+            shutil.rmtree(entry, ignore_errors=True)
 
 
 async def run(args):
@@ -483,7 +512,8 @@ async def run(args):
             for name in ("app.aot", "app.aot.root", "app.aot.release"):
                 if (args.startup_cache / name).exists():
                     (home / name).symlink_to((args.startup_cache / name).resolve())
-        device = Device(args.apk.resolve(), home, classes_for(args.apk, args.startup_cache) if args.startup_cache else None)
+        state = args.state_folder or args.startup_cache  # the launcher's, kept whether or not its AOT cache fits
+        device = Device(args.apk.resolve(), home, classes_for(args.apk, state) if state else None)
         rpc = grpc.aio.server(options=[("grpc.max_receive_message_length", 64 << 20)])
         rpc.add_generic_rpc_handlers((device,))
         device.grpc_port = rpc.add_insecure_port(LOCAL + ":0")
@@ -543,7 +573,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(prog="apksim maestro", description=__doc__)
     parser.add_argument("--client", type=Path, help="maestro-client.jar (default: the one of the maestro on PATH, else "
                                                     "~/.maestro/lib/maestro-client.jar)")
-    parser.add_argument("--startup-cache", type=Path, help=argparse.SUPPRESS)  # the launcher's state folder
+    parser.add_argument("--startup-cache", type=Path, help=argparse.SUPPRESS)  # the launcher's state folder, with its AOT cache
+    parser.add_argument("--state-folder", type=Path, help=argparse.SUPPRESS)  # the launcher's state folder
     parser.add_argument("apk", type=Path)
     parser.add_argument("flow", nargs=argparse.REMAINDER, help="flows or a folder of them, and options of maestro test")
     args = parser.parse_args()

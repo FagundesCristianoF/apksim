@@ -433,17 +433,26 @@ run deletes. (Not `APKSIM_NOCACHE`, which also leaves the sandbox off.)
 
 Translated classes: the launcher's own `cache/classes` is only read by a maestro run (`APKSIM_MAESTRO_SEED`, the
 seed, as beamed instances read their build's): `ClassCache` never writes it, and the sandbox refuses it. Each run writes
-its own folder, `maestro-classes/<SHA-256 of the APK>/classes` under the launcher's state folder, which is kept between
-runs (`APKSIM_MAESTRO_CLASSES`, `-Dapksim.maestroClasses`); the sandbox allows that one folder (`MAESTRO_REAL` in the
-profile), only when its path has that shape, its name is the APK's SHA-256, and no link is on the way (the launcher and
-`maestro.py` never follow one: an APK under test can write its own folder, so it could replace it with a link to another
-APK's folder). Otherwise the run gets no folder and translates into its own home. One folder per APK keeps an APK's packs
-from other APKs' runs. The trust is the APK's: code of an APK under test can change its own folder's packs, which only
-its own later flows load (the same code, so nothing it could not do already). Not done: the launcher's `cache/classes` is writable by any normal launch's sandbox
-(the state folder), so a normal app could still plant a pack there that a maestro run reads; that is the same for normal
-launches and not changed here. `scripts/maestro-classes-check.py` (CI quick check) runs the wiring without Maestro;
-`check-sandbox-writes.sh` checks the sandbox's side on a Mac. The app's data, sdcard, logs and browser stay in the
-temporary home and are removed with it.
+its own folder, `cache/maestro-classes/<SHA-256 of the APK>/classes` under the state folder (`--state-folder`, given
+whether or not the AOT cache fits, so the folder is kept without it), which is kept between runs (`APKSIM_MAESTRO_CLASSES`,
+`-Dapksim.maestroClasses`). Under `cache/`, the Linux image keeps it on the cache volume (docs/linux-docker.md). Before
+a run uses it, `maestro.py` removes the folders of other APKs unused for 14 days (real folders named by a SHA-256 only).
+The sandbox allows that one folder (`MAESTRO_REAL` in the profile), only when its path has that shape, its name is the
+APK's SHA-256 (`shasum`, or `sha256sum` where there is none), and no link is on the way (the launcher and `maestro.py`
+never follow one: an APK under test can write its own folder, so it could replace it with a link to another APK's
+folder). An ordinary launch's sandbox refuses every `cache/maestro-classes` folder (`check-sandbox-writes.sh`), so an
+app under test cannot plant packs for another APK's run; the deny rule comes before the allow, which wins for that one
+folder. Otherwise the run gets no folder and translates into its own home: a folder of split APKs, a link on the way, or a
+state folder that cannot be written (a `--user` container) also prints one line and goes on. One folder per APK keeps an
+APK's packs from other APKs' runs. The trust is the APK's: code of an APK under test can change its own folder's packs,
+which only its own later flows load (the same code, so nothing it could not do already). Not done: the launcher's
+`cache/classes` is writable by any normal launch's sandbox (the state folder), so a normal app could still plant a pack
+there that a maestro run reads; that is the same for normal launches and not changed here. The APK is hashed in full at
+each run (launcher and `maestro.py`): a cache keyed by size and time would trust a rewritten file with the same size and
+time, so it stays. `scripts/maestro-classes-check.py` (CI quick check) runs the `maestro.py` side without Maestro (the
+pruning, a split folder, an unwritable state folder included); `scripts/check-class-cache-hints.sh` (CI quick check) runs
+the launcher's side with a fake JVM and ClassCache's side in `ClassCacheMaestroCheck`; `check-sandbox-writes.sh` checks
+the sandbox's side on a Mac. The app's data, sdcard, logs and browser stay in the temporary home and are removed with it.
 
 Maestro's own device connection ignores `ANDROID_ADB_SERVER_PORT`: `maestro --device localhost:N` lists devices through
 the server on 5037, hard-coded in the CLI's dadb (`AndroidDeviceConnection`, `DEFAULT_ADB_SERVER_PORT`). A probe with a
@@ -452,5 +461,4 @@ the flows keep one adb server; a private server per worker would not hide the ot
 
 The runner's device behaves as a phone for these Maestro steps. The window roots are sealed as the system seals its nodes, so a window closing mid-walk gives getChild null, not an IllegalStateException (`ShadowSimUiAutomation.rootNode`; bytecode of `AccessibilityNodeInfo.enforceSealed`). `cmd connectivity airplane-mode enable|disable` is `network offline` (`setAirplaneMode`) and `network airplane-off`: disable ends only airplane mode, and the conditions it replaced come back (a launch's `--network`); with airplane mode not on, nothing changes (`Net.airplaneOff`, `Net.beforeAirplane`).
 
-The runner starts with `--soft-keyboard`, so `hideKeyboard`'s Back closes the keyboard, and `-Dapksim.picker=screen`: a headless file picker opens an on-screen picker over the requester with the newest matching files under Pictures, DCIM or Download (30 at most, `ActivityResults.matchingFiles`, `PickerScreen`); a tap picks, Back cancels (and releases the thumbnails too: a `picker` event, `scripts/check-picker-back.py`). Its type match is Android's MimeTypeMap (`ActivityResults.mimeOf`), so .heic and .mkv match too. After the requester is recreated, the screen moves to the new activity (`PickerScreen.moveTo`), so the request stays answerable. An app's own locale is cleared with its slot's `app-locales.properties` (`scripts/maestro.py` `clear`). Not done: other `cmd` services Maestro may call.
 In the Linux image, `docs/linux-docker.md` "Maestro in Docker" has what to add; the script names every missing thing at once.

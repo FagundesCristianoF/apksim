@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -69,6 +70,40 @@ async def start(tmp, apk, startup, name):
     return device, classes
 
 
+def extra(tmp, apk1):
+    """The cases beside the wiring: a split APK, a state folder that cannot be written, and the 14-day pruning."""
+    startup = tmp / "work"
+    split = tmp / "split.apks"
+    split.mkdir()
+    check(maestro.classes_for(split, startup) is None, "a folder of split APKs gets no kept classes, and no error")
+    ro = tmp / "readonly"
+    (ro / "cache").mkdir(parents=True)
+    (ro / "cache" / "maestro-classes").write_text("not a folder")  # mkdir fails for any user, root included
+    check(maestro.classes_for(apk1, ro) is None, "a state folder that cannot be written gets no kept classes, and no error")
+    root = startup / "cache" / "maestro-classes"
+    old, fresh, other, outside = "c" * 64, "e" * 64, "keep-me", "d" * 64
+    for name in (old, fresh, other):
+        (root / name / "classes").mkdir(parents=True, exist_ok=True)
+    target = tmp / "outside-folder"
+    target.mkdir()
+    (target / "file").write_text("untouched")
+    (root / outside).symlink_to(target)
+    day = 86400
+    for name in (old, other, outside):
+        t = time.time() - 20 * day
+        os.utime(root / name, (t, t), follow_symlinks=False)
+    os.utime(root / fresh, None)
+    apk_new = tmp / "three.apk"
+    apk_new.write_bytes(b"third app")
+    maestro.classes_for(apk_new, startup)
+    check(not (root / old).exists(), "a folder of an APK not run for 14 days is removed at the next run")
+    check((root / fresh).is_dir(), "a folder run within 14 days stays")
+    check((root / other).is_dir(), "a folder that is not named by a SHA-256 is not removed")
+    check((root / outside).is_symlink() and (target / "file").read_text() == "untouched",
+          "a link in the maestro-classes folder is not followed, and its target is untouched")
+    check((root / hashlib.sha256(b"third app").hexdigest() / "classes").is_dir(), "the run's own folder is made")
+
+
 async def run(tmp):
     startup = tmp / "work"
     seed = startup / "cache" / "classes"
@@ -90,7 +125,7 @@ async def run(tmp):
         check(not (tmp / "home1" / "cache" / "classes").is_symlink(), "the run's home holds no link to the launcher's classes")
         check(log.read_text().splitlines()[-1] == f"{w1} {s1}", "the launcher is told the own folder and the seed, not the inherited seed")
         check(s1 == seed.resolve() and w1.parent.parent.name == "maestro-classes", "the folders have the shape the launcher checks")
-        check(w1 != startup / "cache" / "classes" and seed.resolve() not in w1.parents, "the own folder is not in the launcher's cache")
+        check(w1 != startup / "cache" / "classes" and seed.resolve() not in w1.parents, "the own folder is not in the launcher's cache/classes")
 
         _, (w1b, _) = await start(tmp, apk1, startup, "home2")
         check(w1b == w1, "a second flow of the same APK gets the same folder")
@@ -114,6 +149,7 @@ async def run(tmp):
         check((tmp / "home4" / "cache" / "classes" / "rt2" / "App.pack").read_bytes() == b"first app",
               "a run with a linked folder translates into its own home")
         check(snapshot(seed) == seed_before, "the launcher's cache/classes is still unchanged")
+        extra(tmp, apk1)
     finally:
         os.environ.pop("APKSIM_MAESTRO_SEED", None)
 
