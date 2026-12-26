@@ -148,6 +148,12 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   can be a hidden, empty or non-focusable overlay with a callback of its own. Sending Back there could leave
   the activity below resumed. A visible, sized, focusable dialog still takes priority over the activity.
   `scripts/overlay-input-check.py` opens a detail under a full overlay and closes it by both routes.
+- `key BACK` (an unmodified KEYCODE_BACK) takes the same path, so an app with predictive back gets it in its own
+  callback, as a device delivers it (`dispatchPredictiveBack`; a `BackEvent` with EDGE_NONE starts it, then
+  `onBackInvoked`). The window's own callback and the IME's are left to the framework. `scripts/key-back-check.sh`
+  (ci-smoke's app leg, and the Mac) closes the test app's place page with it. Not done: the flags come from the launch
+  APK's manifest only, which AppInfo reads in its one pass over the base APK (ShadowSimPackageParser's `addBackInvoked`).
+  An activity declared in a split APK gets no flag, as the package parser never reads split manifests.
 - `Host.recordIfRunning` (issue 1079): a window's display list is recorded at the end of its traversal, where
   ViewRootImpl draws it (`ShadowSimViewRootImpl.draw`), so its views' draw code runs inside the Choreographer's frame. On a device
   the whole frame (callbacks, measure, layout, draw) is one message of the main looper, before any the frame posted. The

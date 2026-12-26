@@ -425,6 +425,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `@kotlin.Metadata` in a minified app, as built, in copies without what tells that the app reads it, and in two of those
   with a class of kotlin-metadata-jvm's name;
   translator-and-caches.md "Kotlin's metadata"),
+  `key-back-check.sh` (ci-smoke's app leg, `app_key_back`, on the Linux image and on the Mac: `key BACK` closes the test app's place page through its predictive-back callback; host.md),
   `nativeactivity-check.py` (ci-smoke's app leg, and the Mac: `testapks/nativeactivity-fixture`'s no-DEX NativeActivity
   loads through the ELF loader, `ANativeActivity_onCreate` runs, callbacks arrive in order (including focus,
   content-rect, configuration, low-memory and saved state across a recreate), and `--skip-library` reports

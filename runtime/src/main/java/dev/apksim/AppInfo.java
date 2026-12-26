@@ -26,7 +26,18 @@ final class AppInfo {
   }
 
   private record ParsedManifest(Path apk, Path manifestFile, String pkg, String applicationName, String process,
-      String appComponentFactory, int minSdk, int targetSdk, List<ReceiverSpec> receivers, boolean hasQueriesOrAll) {}
+      String appComponentFactory, int minSdk, int targetSdk, List<ReceiverSpec> receivers, boolean hasQueriesOrAll,
+      ManifestProperties.BackInvoked backInvoked) {}
+
+  /** The manifest {@link #load} parsed when {@code sourceDir} is its APK, else null. */
+  private static ParsedManifest parsedFor(String sourceDir) {
+    ParsedManifest pm = parsed;
+    if (pm == null || sourceDir == null) return null;
+    if (!pm.apk.toString().equals(sourceDir) && !pm.apk.equals(Path.of(sourceDir).toAbsolutePath().normalize())) {
+      return null;
+    }
+    return pm;
+  }
 
   /**
    * Whether the launch APK's manifest declared {@code <queries>} or {@code QUERY_ALL_PACKAGES}, or null when
@@ -34,12 +45,18 @@ final class AppInfo {
    * XML parse of the manifest when neither is present.
    */
   static Boolean manifestHasQueriesOrAll(String sourceDir) {
-    ParsedManifest pm = parsed;
-    if (pm == null || sourceDir == null) return null;
-    if (!pm.apk.toString().equals(sourceDir) && !pm.apk.equals(Path.of(sourceDir).toAbsolutePath().normalize())) {
-      return null;
-    }
-    return pm.hasQueriesOrAll;
+    ParsedManifest pm = parsedFor(sourceDir);
+    return pm == null ? null : pm.hasQueriesOrAll;
+  }
+
+  /**
+   * The launch APK's {@code enableOnBackInvokedCallback} attributes, read by {@link #load} in its own pass, or null when
+   * {@code sourceDir} is not that APK: the package parser then reads the APK's manifest itself
+   * ({@link ManifestProperties#backInvoked}).
+   */
+  static ManifestProperties.BackInvoked backInvoked(String sourceDir) {
+    ParsedManifest pm = parsedFor(sourceDir);
+    return pm == null ? null : pm.backInvoked;
   }
 
   private AppInfo() {}
@@ -174,6 +191,8 @@ final class AppInfo {
     int[] minSdk = {0};
     boolean[] seenUsesSdk = {false};
     boolean[] hasQueriesOrAll = {false};
+    Boolean[] appBackInvoked = {null};
+    Map<String, Boolean> activityBackInvoked = new LinkedHashMap<>();
     Map<String, ActivityEntry> activities = new LinkedHashMap<>();
     List<ActivityEntry> activityOrder = new ArrayList<>();
     List<ReceiverSpec> receivers = new ArrayList<>();
@@ -214,6 +233,7 @@ final class AppInfo {
             if (p != null && !p.isEmpty()) processRef[0] = p;
             if (f != null && !f.isEmpty()) appFactoryRef[0] = fullName(pkgRef[0], f);
             if (n != null && !n.isEmpty()) appNameRef[0] = fullName(pkgRef[0], n);
+            appBackInvoked[0] = boolAttr(attrs.get(NS + "enableOnBackInvokedCallback"), arsc);
             addSeed(seeds, pkgRef[0], f);
             addSeed(seeds, pkgRef[0], n);
           }
@@ -239,6 +259,8 @@ final class AppInfo {
             String n = attrs.getOrDefault(NS + "name", "");
             String full = fullName(pkgRef[0], n);
             ActivityEntry entry = new ActivityEntry(full, attrs.getOrDefault(NS + "enabled", ""), attrs.getOrDefault(NS + "targetActivity", ""));
+            Boolean backInvoked = boolAttr(attrs.get(NS + "enableOnBackInvokedCallback"), arsc);
+            if (backInvoked != null) activityBackInvoked.put(full, backInvoked);
             activities.putIfAbsent(full, entry);
             activityOrder.add(entry);
             curAct = entry;
@@ -284,7 +306,8 @@ final class AppInfo {
     });
 
     parsed = new ParsedManifest(apk, manifest, pkgRef[0], appNameRef[0], processRef[0], appFactoryRef[0], minSdk[0],
-        targetSdk[0], List.copyOf(receivers), hasQueriesOrAll[0]);
+        targetSdk[0], List.copyOf(receivers), hasQueriesOrAll[0],
+        new ManifestProperties.BackInvoked(appBackInvoked[0], Map.copyOf(activityBackInvoked)));
 
     if (needWrite && xml != null) {
       // Written beside it and renamed: processes started together (instrument.py --isolate) read it while others write.
@@ -461,6 +484,13 @@ final class AppInfo {
       best = Math.max(best, rank);
     }
     return best;
+  }
+
+  /** A boolean attribute's value: a literal, or a resource of the APK (`@0x7f...`); else null. */
+  private static Boolean boolAttr(String s, Resources arsc) {
+    if ("true".equals(s) || "false".equals(s)) return Boolean.parseBoolean(s);
+    Long v = s == null ? null : intAttr(s, arsc);
+    return v == null ? null : v != 0;
   }
 
   /** An integer attribute's value: a literal, or a resource of the APK (Axml prints its id as `@0x7f...`); else null. */

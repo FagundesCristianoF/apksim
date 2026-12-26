@@ -224,7 +224,12 @@ app_native_activity() {
   APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -e APKSIM_STANDBY=0 -v $OUT:/work $IMAGE" OUTDIR="$OUT" \
     python3 "$ROOT/scripts/nativeactivity-check.py"
 }
-run_lanes "first::app_first_checks" "splits::app_split_and_overlay" "manifest::app_manifest_and_late" "replaced::app_replaced_class" "nativeactivity::app_native_activity"
+app_key_back() {
+  # `key BACK` closes a place's page in the test app, which takes Back through predictive back (scripts/key-back-check.sh).
+  APKSIM="docker run --rm --platform $PLATFORM -p 127.0.0.1:7490:7490 -v $OUT:/work $IMAGE" OUTDIR="$OUT" \
+    "$ROOT/scripts/key-back-check.sh" "$APK" 7490
+}
+run_lanes "first::app_first_checks" "splits::app_split_and_overlay" "manifest::app_manifest_and_late" "replaced::app_replaced_class" "nativeactivity::app_native_activity" "back::app_key_back"
 
 # The checks of a running instance, in sessions side by side: each a lane with an instance of its own, driven over its
 # control channel. They mostly wait (for an animation, a timeout, a second of sensor events), so one after another they

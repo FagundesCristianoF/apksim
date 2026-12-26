@@ -2518,7 +2518,11 @@ public class Host {
         if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
       }
       case SimWindow.KEY -> {
-        if (!controls.systemKey((int) e.value())) sendKey((int) e.value(), (int) e.x(), now);
+        // An unmodified Back goes the way the BACK case sends it, so a predictive-back app's callback gets it.
+        boolean back = (int) e.value() == KeyEvent.KEYCODE_BACK && e.x() == 0;
+        if (back && dispatchPredictiveBack()) {
+          // Taken by the app's own callback.
+        } else if (!controls.systemKey((int) e.value())) sendKey((int) e.value(), (int) e.x(), now);
         if (gridHz() < 120) postInputFrames = 4;
         if (Boolean.getBoolean("apksim.fastTransitions")) fastTransitionMs = 220;
       }
@@ -2532,12 +2536,33 @@ public class Host {
     return false;
   }
 
-  /** Apps with predictive back never see the key: ViewRootImpl hands it to their top callback. */
+  /**
+   * Apps with predictive back never see the key: ViewRootImpl hands it to their top callback. In an app without it the
+   * top one is ViewRootImpl's own, which sends the window the key with the navigation bar's flags, whoever pressed it:
+   * false then, for the key with its own.
+   *
+   * <p>ViewRootImpl$NativePreImeInputStage.doOnBackKeyEvent (android-all 17, javap): the key's ACTION_DOWN (repeat 0)
+   * calls {@code onBackStarted(new BackEvent(0, 0, 0, BackEvent.EDGE_NONE))} through the dispatcher, which calls it
+   * on an {@code OnBackAnimationCallback} only (not on the IME's), and its ACTION_UP calls {@code onBackInvoked}. Both
+   * go out in this turn: androidx's ComposePredictiveBackHandler buffers the gesture (a BUFFERED channel, its collector
+   * launched later) and a close after it keeps the buffer, so the collector sees the completed gesture. The IME's own
+   * callback is only invoked, as the framework does. The backEvent helper cannot make EDGE_NONE.
+   */
   private boolean dispatchPredictiveBack() {
     OnBackInvokedCallback top = topBackCallback();
-    if (top == null) return false;
+    if (top == null || top.getClass().getName().startsWith("android.view.ViewRootImpl")) return false;
+    if (top instanceof android.window.OnBackAnimationCallback c && !imeBackCallback(top)) {
+      android.window.BackEvent start = new android.window.BackEvent(0, 0, 0, android.window.BackEvent.EDGE_NONE);
+      Crashes.app(() -> c.onBackStarted(start));
+    }
     top.onBackInvoked();
     return true;
+  }
+
+  /** The IME's back callbacks (android.view.ImeBackAnimationController, android.window.ImeBackCallbackProxy). */
+  private static boolean imeBackCallback(OnBackInvokedCallback c) {
+    String n = c.getClass().getName();
+    return n.equals("android.view.ImeBackAnimationController") || n.startsWith("android.window.ImeBackCallbackProxy");
   }
 
   /** Where a back gesture in progress goes (`backgesture start`): a platform callback, androidx's dispatcher, or null. */
