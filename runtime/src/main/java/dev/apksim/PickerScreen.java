@@ -106,11 +106,7 @@ final class PickerScreen {
    * death, a requester that finished) throws on dismiss: it is already down, so that is not an error here.
    */
   private void take(Dialog d) {
-    try {
-      if (d != null && d.isShowing()) d.dismiss();
-    } catch (IllegalArgumentException e) {
-      // the window was removed with the activity
-    }
+    DocumentChooser.close(d);
     for (Bitmap b : thumbs) b.recycle();
     thumbs.clear();
   }

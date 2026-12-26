@@ -148,6 +148,15 @@ final class ActivityResults {
     };
   }
 
+  /**
+   * The types a picker offers. EXTRA_MIME_TYPES, when the app gives some, replace the intent's own type, as a device's
+   * picker does: a request for every type with image/heic and video/x-matroska offers those two, and nothing else.
+   * Otherwise {@code own}, the type of the intent (see {@link #picks}).
+   */
+  static String offered(String own, String[] extra) {
+    return extra != null && extra.length > 0 ? String.join(",", extra) : own;
+  }
+
   /** The picker screen lists at most this many files, newest first. */
   private static final int PICKER_MAX = 30;
 
@@ -241,8 +250,7 @@ final class ActivityResults {
     if (picker && !SimWindow.isHeadless() && picking == null) {
       picking = r;
       pickingMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) || intent.hasExtra("android.provider.extra.PICK_IMAGES_MAX");
-      String[] extra = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
-      pickTicket = SimWindow.pickFiles(mime + (extra == null ? "" : "," + String.join(",", extra)), pickingMultiple);
+      pickTicket = SimWindow.pickFiles(offered(mime, intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)), pickingMultiple);
       System.err.println("[apksim] file picker for " + action + " (" + mime + "); or answer with `pick FILE...` / `pick cancel`");
       return;
     }
@@ -251,8 +259,7 @@ final class ActivityResults {
       pickingMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
       String[] extra = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
       if ("screen".equals(System.getProperty("apksim.picker"))) {
-        // EXTRA_MIME_TYPES narrows the picker when given: it replaces the intent's own type, as a device's picker does.
-        String types = extra != null && extra.length > 0 ? String.join(",", extra) : mime;
+        String types = offered(mime, extra);
         // Posted: the requester's startActivityForResult returns before the picker shows, as on a device.
         new Handler(Looper.getMainLooper()).post(() -> {
           if (picking == r) showScreen(r, matchingFiles(types));

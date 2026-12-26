@@ -1958,13 +1958,18 @@ public class Host {
     if (roots.equals(lastRoots)) return;
     List<View> before = lastRoots;
     lastRoots = new ArrayList<>(roots);
+    boolean hid = false;
     for (View r : roots) {
       if (before.contains(r)) continue;
       Activity a = TestActivities.activityOf(r);
       if (a == null || !isStopped(a) || a.getWindow() == null || a.getWindow().peekDecorView() == r) continue;
       if (r.getLayoutParams() instanceof WindowManager.LayoutParams lp && lp.type == 2005) continue;  // TYPE_TOAST (deprecated name)
       setSecondaryWindowVisible(r, false);
+      hid = true;
     }
+    // A hidden window keeps the focus it took when it was added, and no window is then focused (the activity in front
+    // stays without it): the topmost visible window gets it, as windowsInOrder gives it after an arrangement.
+    if (hid) ShadowSimWindowManagerImpl.focusTop();
   }
 
   private static void setChildWindowVisible(View r, boolean visible) {

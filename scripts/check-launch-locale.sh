@@ -6,6 +6,8 @@
 # for, and that wins over --locale. Each launch ends by itself (the activity finishes).
 #   scripts/check-launch-locale.sh                                                  the Mac (a built checkout)
 #   APKSIM="docker run ... -v DIR:/work IMAGE" OUTDIR=DIR scripts/check-launch-locale.sh  the Linux image
+# Also checks LocaleManager.getSystemLocales (the device's locale, which an app's own locale does not change) and
+# --avd-wipe, which clears the app's own locale before onCreate. --settle-missing-slot: settle on a checkout with no slot.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/testapks/locale-fixture"
@@ -33,6 +35,12 @@ for _ in range(100):
 sys.exit(1)
 PY
 }
+if [[ "${1:-}" == --settle-missing-slot ]]; then  # a checkout with no slot yet: settle has no lock to wait for, and must not fail
+  unset APKSIM
+  ROOT="$(mktemp -d)"; trap 'rm -rf "$ROOT"' EXIT
+  settle && echo "ok   settle: no slot, no wait" && exit 0
+  echo "FAIL settle: a missing slot failed the check"; exit 1
+fi
 check() {  # NAME WANT-LOCALE WANT-GREETING [launch options...]: the line the app logs in onCreate
   local name="$1" want_locale="$2" want_greeting="$3"; shift 3
   local code=0 log="$OUT/$name.log" seen want fresh=(--fresh)
@@ -72,6 +80,21 @@ set_own() {  # NAME TAG: a launch that sets the app's own locale (the fixture's 
 set_own own-set pt-BR
 KEEP=1 check own-kept pt-BR Oi
 KEEP=1 check own-over-device pt-BR Oi --locale en-US
+# The device's locale stays en-US under the app's own (LocaleManager.getSystemLocales, as the app's onCreate reads it).
+if grep -qx "I/localefixture-system: system=en-US" "$OUT/own-over-device.log"; then echo "ok   own-over-device: the system locale stays en-US"
+else echo "FAIL own-over-device: the system locale is not en-US"; grep "localefixture-system" "$OUT/own-over-device.log" || true; fail=1; fi
 KEEP=1 set_own own-clear ""  # KEEP: the slot stays, so own-cleared proves the clear (a --fresh slot would be empty anyway)
 KEEP=1 check own-cleared en-US Hello
+# --avd-wipe: the app's own locale saved under one wipe id is cleared by the next id, before onCreate (the early slot read
+# in SimRunner and the wipe in Host agree): the launch sees --locale. Ids are fresh per run: a marker from an earlier run
+# would not be one. Docker runs skip it (their slot is the image's).
+if [[ -z "${APKSIM:-}" ]]; then
+  wipe1="$(date +%s)"; wipe2="$((wipe1 + 1))"
+  settle
+  code=0; "$ROOT/apksim" --headless --timeout 60 --avd-wipe "$wipe1" --jvm -Dlocalefixture.setLocale=pt-BR "$OUT/locale-fixture.apk" > "$OUT/avd-save.log" 2>&1 || code=$?
+  if [[ "$code" != 0 ]]; then echo "FAIL avd-wipe: saving the app's locale exited $code"; tail -n 5 "$OUT/avd-save.log"; fail=1; fi
+  KEEP=1 check avd-wipe-over-device en-US Hello --avd-wipe "$wipe2" --locale en-US
+  if grep -qx "I/localefixture-system: system=en-US" "$OUT/avd-wipe-over-device.log"; then echo "ok   avd-wipe-over-device: the system locale stays en-US"
+  else echo "FAIL avd-wipe-over-device: the system locale is not en-US"; grep "localefixture-system" "$OUT/avd-wipe-over-device.log" || true; fail=1; fi
+fi
 exit $fail

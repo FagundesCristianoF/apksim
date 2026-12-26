@@ -206,6 +206,8 @@ app_manifest_and_late() {
   # lives in its data slot, which must outlive each --rm container: the data folder is mounted from OUT for these cases only.
   mkdir -p "$OUT/locale-data"
   APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work -v $OUT/locale-data:/opt/apksim/work/cache/data $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/check-launch-locale.sh"
+  # Activities' results and the focus of a window under a dialog that a stopped activity posted (testapks/result-fixture).
+  APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/check-activity-results.py"
   # A minified app's enum has its primary constructor for kotlin-reflect (testapks/kotlin-reflect-fixture; issue 1162).
   APKSIM="docker run --rm --platform $PLATFORM -e APKSIM_LOGCAT=1 -v $OUT:/work $IMAGE" OUTDIR="$OUT" "$ROOT/scripts/kotlin-reflect-check.sh"
   # A main thread slow to name the APK (here held on the APK cache's lock) must not leave the app without its manifest:
@@ -843,6 +845,13 @@ drive 'restart' 'wait 1500' >/dev/null
 drive ping | grep -q 'pong' || { echo "restart with the on-screen picker open ended the app" >&2; exit 1; }
 if drive nodes | grep -qE 'text="(Photos|Fotos)"'; then echo "the on-screen picker stayed up after restart" >&2; exit 1; fi
 on_picker_open || { echo "no on-screen picker after restart" >&2; exit 1; }
+# Home with the on-screen picker open, a cancel while away, then resume: the cancelled dialog's window must not come back on
+# top (DocumentChooser.close removes the window of a dialog that no longer reports itself shown, found in the review).
+on_picker_open || { echo "the on-screen picker did not open before home" >&2; exit 1; }
+drive 'home' 'wait 800' 'pick cancel' 'wait 800' resume 'wait 1500' >/dev/null
+if drive nodes | grep -qE 'text="(Photos|Fotos)"'; then echo "a picker cancelled while the app was away came back on top at resume" >&2; exit 1; fi
+drive nodes | grep -qE 'text="doc: #[0-9]+ cancelled"' \
+  || { echo "a picker cancelled while the app was away did not answer its request" >&2; exit 1; }
 drive 'pick cancel' 'wait 800' >/dev/null
 rm -f "$PICK_DOC"
 # So does the answer of one of the app's own activities, recreated with the one that asked it.

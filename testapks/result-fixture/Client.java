@@ -12,6 +12,7 @@ public class Client extends Activity {
   private int page;
   private String state;
   private boolean waiting;
+  private boolean lateDone;
 
   private static void note(String text) {
     Log.i("ResultCheck", text);
@@ -36,14 +37,20 @@ public class Client extends Activity {
     super.onResume();
     state = "resumed";
     note("resume " + page);
+    if (lateDone) {
+      note("done");
+      finish();
+      return;
+    }
     if (!waiting) getWindow().getDecorView().postDelayed(this::next, 750);
   }
 
   private void next() {
     note("focus " + page + " " + hasWindowFocus());
-    if (page == 7) {
-      note("done");
-      finish();
+    if (page == 7) {  // Late: a dialog of an activity stopped under another, then the answer to this one
+      waiting = true;
+      page = 8;
+      startActivityForResult(new Intent(this, Late.class), 108);
       return;
     }
     waiting = true;
@@ -54,6 +61,10 @@ public class Client extends Activity {
 
   @Override protected void onActivityResult(int request, int result, Intent data) {
     super.onActivityResult(request, result, data);
+    if (request == 108) {  // Late is done; this activity ends when Cover, over it, has checked its focus (onResume)
+      lateDone = true;
+      return;
+    }
     waiting = false;
     boolean ok = request == 100 + page && (page == 2
         ? result == RESULT_CANCELED && data == null
@@ -121,4 +132,46 @@ public class Client extends Activity {
   }
 
   public static class DialogPage extends Page {}
+
+  /**
+   * Stopped under {@link Cover}, it posts a dialog 500 ms after its onStop, as a late callback does. The dialog is hidden
+   * 300 ms later, and Cover, which had the focus before the dialog came, must have it back.
+   */
+  public static class Late extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      startActivityForResult(new Intent(this, Cover.class), 109);
+    }
+
+    @Override protected void onStop() {
+      super.onStop();
+      getWindow().getDecorView().postDelayed(() -> {
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Late").setMessage("Posted after stop").show();
+        getWindow().getDecorView().postDelayed(dialog::hide, 300);  // hidden, not dismissed: the window stays
+      }, 500);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+      super.onActivityResult(request, result, data);
+      setResult(RESULT_OK);
+      finish();
+    }
+  }
+
+  /** The activity on top while {@link Late} posts its dialog: it logs its focus, and checks it when it is done. */
+  public static class Cover extends Activity {
+    @Override protected void onCreate(Bundle saved) {
+      super.onCreate(saved);
+      getWindow().getDecorView().postDelayed(() -> {
+        note("cover check " + hasWindowFocus());
+        setResult(RESULT_OK);
+        finish();
+      }, 1500);
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) {
+      super.onWindowFocusChanged(focus);
+      note("cover focus " + focus);
+    }
+  }
 }
