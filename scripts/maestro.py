@@ -2,6 +2,7 @@
 """Run a Maestro test against an isolated, headless apksim device. Requires grpcio, adb and Maestro 2.2.0."""
 import argparse
 import asyncio
+import hashlib
 import os
 import signal
 from pathlib import Path
@@ -61,8 +62,9 @@ class Device(grpc.GenericRpcHandler if grpc else object):
     """The CLI keeps one gRPC channel and one adb transport for the entire flow.
     Only their upstreams change when Android would replace the app process."""
 
-    def __init__(self, apk, home):
+    def __init__(self, apk, home, classes=None):
         self.apk, self.home = apk, home
+        self.classes = classes  # (writable, seed) from classes_for, or None: the run translates its classes itself
         self.lock = asyncio.Lock()
         self.proc = self.serial = self.channel = self.driver = None
         self.package = None
@@ -128,6 +130,11 @@ class Device(grpc.GenericRpcHandler if grpc else object):
 
     async def _start(self, line, activity):
         env = dict(os.environ, APKSIM_HOME=str(self.home), APKSIM_STANDBY="0", APKSIM_APK_AOT="0", APKSIM_NO_TRAIN="1")
+        # Inherited from the caller, they would open folders this run shares nothing in.
+        env.pop("APKSIM_MAESTRO_CLASSES", None)
+        env.pop("APKSIM_MAESTRO_SEED", None)
+        if self.classes:  # the launcher reads the seed and writes only its folder (apksim's sandbox rules)
+            env["APKSIM_MAESTRO_CLASSES"], env["APKSIM_MAESTRO_SEED"] = map(str, self.classes)
         permissions = ",".join(op + name for name, op in self.permissions.items())
         # A pipe of our own, not asyncio's: Process.wait() can wait for that one's end, which a child of the app may hold.
         self.log, stderr = os.pipe()
@@ -446,6 +453,24 @@ async def transport(device, reader, writer):
         writer.close()
 
 
+def classes_for(apk, startup_cache):
+    """The translated classes of a maestro run of this APK: (writable, seed). The seed is the launcher's own
+    cache/classes, only read. The writable folder is one per APK (its SHA-256) under the launcher's state folder, kept
+    between runs, so the next flow of the APK translates nothing it already has. An APK's folder holds no other APK's
+    packs, and the run's own home (deleted at its end) holds none of them."""
+    digest = hashlib.sha256()
+    with open(apk, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    writable = startup_cache / "maestro-classes" / digest.hexdigest() / "classes"
+    # A link on the way (the APK's own folder is writable by the app under test, which could replace it with a link to
+    # another APK's folder) is never followed: None, and the run translates its classes in its own home.
+    if any(p.is_symlink() for p in (writable, writable.parent, writable.parent.parent)):
+        return None
+    writable.mkdir(parents=True, exist_ok=True)
+    return writable.resolve(), (startup_cache / "cache" / "classes").resolve()
+
+
 async def run(args):
     main = asyncio.current_task()
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, main.cancel)
@@ -458,7 +483,7 @@ async def run(args):
             for name in ("app.aot", "app.aot.root", "app.aot.release"):
                 if (args.startup_cache / name).exists():
                     (home / name).symlink_to((args.startup_cache / name).resolve())
-        device = Device(args.apk.resolve(), home)
+        device = Device(args.apk.resolve(), home, classes_for(args.apk, args.startup_cache) if args.startup_cache else None)
         rpc = grpc.aio.server(options=[("grpc.max_receive_message_length", 64 << 20)])
         rpc.add_generic_rpc_handlers((device,))
         device.grpc_port = rpc.add_insecure_port(LOCAL + ":0")

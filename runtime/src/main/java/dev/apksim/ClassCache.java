@@ -361,8 +361,14 @@ final class ClassCache {
     runtime += dev.apksim.dex.Probes.cacheKey();  // test-impact recording: probed classes
     runtime += dev.apksim.dex.Coverage.cacheKey();  // coverage: classes with counters
     runtime += dev.apksim.dex.MethodCounts.cacheKey(keys);  // --record-profile: methods with counters
-    Path root = BeamSandbox.ON ? BeamSandbox.classCacheRoot() : Path.of(System.getProperty("apksim.cacheRoot"), "classes");
-    Path seed = BeamSandbox.ON ? BeamSandbox.classCacheSeed() : null;
+    // A maestro run (scripts/maestro.py, the launcher's APKSIM_MAESTRO_CLASSES): writes its own folder, kept between runs,
+    // and reads the launcher's classes (the seed) and never writes them. Its folder is one APK's, so no other APK's
+    // packs are read there.
+    String maestro = System.getProperty("apksim.maestroClasses"), maestroSeed = System.getProperty("apksim.maestroSeed");
+    Path root = BeamSandbox.ON ? BeamSandbox.classCacheRoot()
+        : maestro != null ? Path.of(maestro) : Path.of(System.getProperty("apksim.cacheRoot"), "classes");
+    Path seed = BeamSandbox.ON ? BeamSandbox.classCacheSeed()
+        : maestro != null && maestroSeed != null ? Path.of(maestroSeed) : null;
     List<Path> siblings = new java.util.ArrayList<>();
     if (BeamSandbox.ON) for (Path p : BeamSandbox.classCacheSiblings()) siblings.add(p.resolve(runtime));
     ClassCache cache = new ClassCache(root.resolve(runtime), seed == null ? null : seed.resolve(runtime), siblings, keys, hintName);

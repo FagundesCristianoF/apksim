@@ -429,8 +429,21 @@ and unauthenticated, like the worker's adb port. This local check needs Maestro 
 The temporary APKSIM_HOME has no startup cache, so the launcher passes its own state folder (`--startup-cache`, only
 when the cache there fits this install) and the script links `app.aot` and its two stamps. With no cache that fits, the
 starts go without: `APKSIM_NO_TRAIN=1` keeps an installed Mac release from training one in the folder that the end of the
-run deletes. (Not `APKSIM_NOCACHE`, which also leaves the sandbox off.) Translated classes are not shared: each run
-translates the app again.
+run deletes. (Not `APKSIM_NOCACHE`, which also leaves the sandbox off.)
+
+Translated classes: the launcher's own `cache/classes` is only read by a maestro run (`APKSIM_MAESTRO_SEED`, the
+seed, as beamed instances read their build's): `ClassCache` never writes it, and the sandbox refuses it. Each run writes
+its own folder, `maestro-classes/<SHA-256 of the APK>/classes` under the launcher's state folder, which is kept between
+runs (`APKSIM_MAESTRO_CLASSES`, `-Dapksim.maestroClasses`); the sandbox allows that one folder (`MAESTRO_REAL` in the
+profile), only when its path has that shape, its name is the APK's SHA-256, and no link is on the way (the launcher and
+`maestro.py` never follow one: an APK under test can write its own folder, so it could replace it with a link to another
+APK's folder). Otherwise the run gets no folder and translates into its own home. One folder per APK keeps an APK's packs
+from other APKs' runs. The trust is the APK's: code of an APK under test can change its own folder's packs, which only
+its own later flows load (the same code, so nothing it could not do already). Not done: the launcher's `cache/classes` is writable by any normal launch's sandbox
+(the state folder), so a normal app could still plant a pack there that a maestro run reads; that is the same for normal
+launches and not changed here. `scripts/maestro-classes-check.py` (CI quick check) runs the wiring without Maestro;
+`check-sandbox-writes.sh` checks the sandbox's side on a Mac. The app's data, sdcard, logs and browser stay in the
+temporary home and are removed with it.
 
 Maestro's own device connection ignores `ANDROID_ADB_SERVER_PORT`: `maestro --device localhost:N` lists devices through
 the server on 5037, hard-coded in the CLI's dadb (`AndroidDeviceConnection`, `DEFAULT_ADB_SERVER_PORT`). A probe with a
