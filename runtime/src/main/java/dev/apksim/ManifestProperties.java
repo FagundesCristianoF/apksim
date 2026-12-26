@@ -118,6 +118,7 @@ public final class ManifestProperties {
   public static BackInvoked backInvoked(String apk, String packageName) {
     Boolean application = null;
     Map<String, Boolean> activities = new HashMap<>();
+    Map<String, String> aliases = new HashMap<>();  // alias class to target class
     AssetManager assets = new AssetManager();
     try {
       int cookie = assets.addAssetPath(apk);
@@ -131,12 +132,21 @@ public final class ManifestProperties {
           if (depth == 2 && tag.equals("application")) {
             application = backInvoked(res, xml, R.styleable.AndroidManifestApplication,
                 R.styleable.AndroidManifestApplication_enableOnBackInvokedCallback);
-          } else if (depth == 3 && (tag.equals("activity") || tag.equals("activity-alias"))) {
+          } else if (depth == 3 && tag.equals("activity")) {
             Boolean own = backInvoked(res, xml, R.styleable.AndroidManifestActivity,
                 R.styleable.AndroidManifestActivity_enableOnBackInvokedCallback);
             String name = className(packageName, xml.getAttributeValue(ANDROID, "name"));
             if (own != null && name != null) activities.put(name, own);
+          } else if (depth == 3 && tag.equals("activity-alias")) {
+            // The framework reads the attribute for activities only: an alias copies its target's flags (makeAlias).
+            String name = className(packageName, xml.getAttributeValue(ANDROID, "name"));
+            String target = className(packageName, xml.getAttributeValue(ANDROID, "targetActivity"));
+            if (name != null && target != null) aliases.put(name, target);
           }
+        }
+        for (var alias : aliases.entrySet()) {
+          Boolean target = activities.get(alias.getValue());
+          if (target != null) activities.put(alias.getKey(), target);
         }
       }
     } catch (java.io.IOException | org.xmlpull.v1.XmlPullParserException e) {

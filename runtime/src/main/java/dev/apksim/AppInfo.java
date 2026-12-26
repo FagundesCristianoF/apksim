@@ -193,6 +193,7 @@ final class AppInfo {
     boolean[] hasQueriesOrAll = {false};
     Boolean[] appBackInvoked = {null};
     Map<String, Boolean> activityBackInvoked = new LinkedHashMap<>();
+    Map<String, String> aliasBackInvoked = new LinkedHashMap<>();  // alias to its target, for the flag
     Map<String, ActivityEntry> activities = new LinkedHashMap<>();
     List<ActivityEntry> activityOrder = new ArrayList<>();
     List<ReceiverSpec> receivers = new ArrayList<>();
@@ -259,8 +260,12 @@ final class AppInfo {
             String n = attrs.getOrDefault(NS + "name", "");
             String full = fullName(pkgRef[0], n);
             ActivityEntry entry = new ActivityEntry(full, attrs.getOrDefault(NS + "enabled", ""), attrs.getOrDefault(NS + "targetActivity", ""));
-            Boolean backInvoked = boolAttr(attrs.get(NS + "enableOnBackInvokedCallback"), arsc);
+            // The framework reads the attribute for activities only: an alias takes its target's flag (below).
+            Boolean backInvoked = tag.equals("activity") ? boolAttr(attrs.get(NS + "enableOnBackInvokedCallback"), arsc) : null;
             if (backInvoked != null) activityBackInvoked.put(full, backInvoked);
+            if (tag.equals("activity-alias") && !entry.targetActivity.isEmpty()) {
+              aliasBackInvoked.put(full, fullName(pkgRef[0], entry.targetActivity));
+            }
             activities.putIfAbsent(full, entry);
             activityOrder.add(entry);
             curAct = entry;
@@ -305,6 +310,10 @@ final class AppInfo {
       }
     });
 
+    for (Map.Entry<String, String> alias : aliasBackInvoked.entrySet()) {
+      Boolean target = activityBackInvoked.get(alias.getValue());
+      if (target != null) activityBackInvoked.put(alias.getKey(), target);
+    }
     parsed = new ParsedManifest(apk, manifest, pkgRef[0], appNameRef[0], processRef[0], appFactoryRef[0], minSdk[0],
         targetSdk[0], List.copyOf(receivers), hasQueriesOrAll[0],
         new ManifestProperties.BackInvoked(appBackInvoked[0], Map.copyOf(activityBackInvoked)));

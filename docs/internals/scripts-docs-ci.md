@@ -410,7 +410,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   `.apkm` and a folder, each launched `--locale de-DE` to its first frame, the base alone refused, and with adb on the
   PATH `adb install-multiple` of the running set and of another build; a launch that fails prints the fixture's lines
   and the crash with its first stack lines; translator-and-caches.md "Split APKs"),
-  `manifest-fixture-check.sh` (ci-smoke's app leg, and the Mac: 52 install, process, component and `<property>` facts of
+  `manifest-fixture-check.sh` (ci-smoke's app leg, and the Mac: 57 install, process, component, `<property>` and back-callback facts of
   `testapks/manifest-fixture` against its `expected.txt`, for two processes' names, four in a test run, and a
   provider's constructor that fails the second time failing the run),
   `check-launch-locale.sh` (the Mac and the image: `testapks/locale-fixture`, which logs its locale and a string in its
@@ -426,6 +426,7 @@ code comment cites as `AGENTS.md "Name"` is in one of these files: AGENTS.md's i
   with a class of kotlin-metadata-jvm's name;
   translator-and-caches.md "Kotlin's metadata"),
   `key-back-check.sh` (ci-smoke's app leg, `app_key_back`, on the Linux image and on the Mac: `key BACK` closes the test app's place page through its predictive-back callback; host.md),
+  `back-fixture-check.sh` (the same leg: `testapks/back-fixture`, an app not opted in with an AutoCompleteTextView's dropdown open: `back` and `key BACK` close the dropdown in onKeyPreIme and keep the activity, the second leaves it; an opted-in activity's back preview answers `target=activity`; the soft keyboard goes away on either key; host.md),
   `nativeactivity-check.py` (ci-smoke's app leg, and the Mac: `testapks/nativeactivity-fixture`'s no-DEX NativeActivity
   loads through the ELF loader, `ANativeActivity_onCreate` runs, callbacks arrive in order (including focus,
   content-rect, configuration, low-memory and saved state across a recreate), and `--skip-library` reports

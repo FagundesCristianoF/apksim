@@ -1,6 +1,9 @@
 #!/bin/bash
-# `key BACK` (a key event, as an adb keyevent 4 sends it) closes a place's page in the test app, which takes Back
-# through predictive back (BackHandler). Before the fix the key bypassed the app's callback and did nothing.
+# `key BACK` (the control command: an unmodified KEYCODE_BACK key event) closes a place's page in the test app, which
+# takes Back through predictive back (BackHandler). `adb keyevent 4` does not send this: AdbShell maps it to the `back`
+# command, which the back-fixture check covers (scripts/back-fixture-check.sh; the dropdown, the keyboard and the
+# callback paths). Measured on the test app: this check passes with the manifest's back flags and with them off
+# (addBackInvoked disabled), so it does not test the flags; the manifest facts do (testapks/manifest-fixture).
 #   scripts/key-back-check.sh APK [PORT]                                         the Mac (a built checkout)
 #   APKSIM="docker run ... -p 127.0.0.1:PORT:PORT -v DIR:/work IMAGE" OUTDIR=DIR scripts/key-back-check.sh APK
 set -euo pipefail

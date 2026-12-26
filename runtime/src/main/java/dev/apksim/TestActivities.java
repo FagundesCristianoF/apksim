@@ -591,7 +591,7 @@ public final class TestActivities {
             // can take the app for one without callbacks while the activity has them (Activity.onKeyUp then
             // ignores BACK), so that one stands for "no app callback": the activity's back, which runs androidx's
             // OnBackPressedDispatcher and ends in Activity.onBackInvoked (ActivityClient.onBackPressed below).
-            if (top != null && !top.getClass().getName().startsWith("android.view.ViewRootImpl")) top.onBackInvoked();
+            if (top != null && !top.getClass().getName().startsWith("android.view.ViewRootImpl")) Host.backInvoked(top);
             else a.onBackPressed();
           }
           return true;
