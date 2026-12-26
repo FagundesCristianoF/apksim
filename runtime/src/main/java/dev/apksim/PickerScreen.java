@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.DateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -29,7 +30,10 @@ import java.util.function.Consumer;
  */
 final class PickerScreen {
   private static final int COLUMNS = 3;
-  /** Thumbnails are decoded to at most this many pixels on the longer side. */
+  /**
+   * Thumbnails decode at a power-of-two sample size: the longer side is at least THUMB_PX and under twice that, or the
+   * image's own size when it is smaller.
+   */
   private static final int THUMB_PX = 256;
 
   private Activity activity;
@@ -39,6 +43,8 @@ final class PickerScreen {
   private Locale locale;
   private final List<Path> files;
   private boolean done;
+  /** The thumbnails the open dialog shows, recycled when it goes down. */
+  private final List<Bitmap> thumbs = new ArrayList<>();
 
   PickerScreen(Activity activity, List<Path> files, Consumer<Path> picked, Runnable cancelled) {
     this.files = files;
@@ -76,7 +82,7 @@ final class PickerScreen {
     if (done || to == activity) return;
     Dialog old = dialog;
     dialog = null;
-    if (old.isShowing()) old.dismiss();
+    take(old);
     open(to);
     show();
   }
@@ -85,14 +91,28 @@ final class PickerScreen {
   void close() {
     if (done) return;
     done = true;
-    if (dialog.isShowing()) dialog.dismiss();
+    take(dialog);
   }
 
   private void pick(Path file) {
     if (done) return;
     done = true;
-    if (dialog.isShowing()) dialog.dismiss();
+    take(dialog);
     picked.accept(file);
+  }
+
+  /**
+   * Dismisses a dialog and recycles its thumbnails. A dialog whose window went with its activity (a restart, a process
+   * death, a requester that finished) throws on dismiss: it is already down, so that is not an error here.
+   */
+  private void take(Dialog d) {
+    try {
+      if (d != null && d.isShowing()) d.dismiss();
+    } catch (IllegalArgumentException e) {
+      // the window was removed with the activity
+    }
+    for (Bitmap b : thumbs) b.recycle();
+    thumbs.clear();
   }
 
   private boolean pt() {
@@ -145,6 +165,7 @@ final class PickerScreen {
       ImageView image = new ImageView(activity);
       image.setScaleType(ImageView.ScaleType.CENTER_CROP);
       image.setImageBitmap(thumb);
+      thumbs.add(thumb);
       image.setContentDescription(photoDescription(file));
       v = image;
     } else {

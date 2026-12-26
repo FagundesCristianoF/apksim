@@ -30,6 +30,8 @@ final class SoftKeyboard {
   private View imeRoot;  // imeWindow's root view: gone from the roots when its window closed
   /** Windows that still had the keyboard when another window took it over (weak: a closed dialog's entry goes). */
   private final Map<InsetsController, Boolean> hadKeyboard = new WeakHashMap<>();
+  /** The window an explicit `keyboard show` (showSoftInput) asked for the keyboard: it asks until dismissed. */
+  private InsetsController shownBy;
   private int screenWidth, screenHeight, height;
 
   SoftKeyboard(Application app) {
@@ -67,7 +69,8 @@ final class SoftKeyboard {
   void tick(List<View> roots, int w, int h) {
     View target = imeTarget(roots);
     InsetsController c = controller(target);
-    boolean asks = c != null && (c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0;
+    // showSoftInput sets no requested insets type, so the window it was called for counts as asking too.
+    boolean asks = c != null && ((c.getRequestedVisibleTypes() & WindowInsets.Type.ime()) != 0 || c == shownBy);
     // A device shows the keyboard for the focused window only while that window asks for it. When another window took
     // the keyboard, one that still had it then (hadKeyboard) gets it back on return, whatever its editors; one that did
     // not (its user hid it) gets it back only if it asks. A new window over the owner keeps the keyboard when it has an
@@ -121,6 +124,7 @@ final class SoftKeyboard {
     View top = imeTarget(roots);
     if (top == null) return;
     InsetsController c = controller(top);
+    shownBy = null;
     if (c != null) {
       hadKeyboard.remove(c);
       c.hide(WindowInsets.Type.ime());
@@ -135,6 +139,7 @@ final class SoftKeyboard {
     View focus = top.findFocus();
     InsetsController c = controller(top);
     if (c != null) c.show(WindowInsets.Type.ime());
+    shownBy = c;
     if (focus != null) app.getSystemService(InputMethodManager.class).showSoftInput(focus, 0);
   }
 

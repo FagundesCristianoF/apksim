@@ -142,7 +142,11 @@ final class DeviceControls {
 
   /** The device's locale, which an app's own locale goes back to when it is cleared. */
   static Locale deviceLocale() {
-    return deviceLocale != null ? deviceLocale : Locale.getDefault();
+    if (deviceLocale != null) return deviceLocale;
+    // Before applyLaunchOptions the JVM default may already be the app's own locale (SlotDevice.launchAppLocale): the
+    // device's is --locale, else en-US, as without --locale.
+    Locale given = Locale.forLanguageTag(System.getProperty("apksim.locale", ""));
+    return given.getLanguage().isEmpty() ? Locale.US : given;
   }
 
   /**

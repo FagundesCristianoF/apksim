@@ -17,8 +17,10 @@ fail=0
 # A launch takes the data slot "default" unless its lock is held. The previous launch's JVM can still hold it for a moment
 # after the launcher returns, and then this launch takes another slot (its own locale is not there): wait for the lock.
 settle() {
+  local lock="$ROOT/work/cache/data/dev.apksim.localefixture/default/.lock"
   [[ -n "${APKSIM:-}" ]] && return 0
-  python3 -I - "$ROOT/work/cache/data/dev.apksim.localefixture/default/.lock" <<'PY'
+  [[ -e "$lock" ]] || return 0  # a fresh checkout has no slot yet, so no launch holds one
+  python3 -I - "$lock" <<'PY'
 import fcntl, sys, time
 f = open(sys.argv[1], "a")
 for _ in range(100):
@@ -70,6 +72,6 @@ set_own() {  # NAME TAG: a launch that sets the app's own locale (the fixture's 
 set_own own-set pt-BR
 KEEP=1 check own-kept pt-BR Oi
 KEEP=1 check own-over-device pt-BR Oi --locale en-US
-set_own own-clear ""
+KEEP=1 set_own own-clear ""  # KEEP: the slot stays, so own-cleared proves the clear (a --fresh slot would be empty anyway)
 KEEP=1 check own-cleared en-US Hello
 exit $fail

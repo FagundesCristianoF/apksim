@@ -137,6 +137,10 @@ The temporary adb and driver listeners are unauthenticated on loopback. Run on a
 The runner replays Maestro's runtime permission commands after restart. Grants made only through an app
 dialog do not carry over.
 
+`cmd connectivity airplane-mode enable|disable` turns airplane mode on and off: enable
+takes the network offline, and disable ends airplane mode and gives back the conditions it replaced (the launch's
+`--network`). Only airplane mode ends; with it not on, disable changes nothing.
+
 - `stopApp` ends the app JVM. A subsequent `launchApp` runs a new process with the same files and databases.
 - `launchApp` leaves one launcher activity, whose `getIntent()` has the `arguments`, so `back` leaves the app. With
   `stopApp: false` a running app comes to the front on the screen it was on. As on a device, new arguments then reach

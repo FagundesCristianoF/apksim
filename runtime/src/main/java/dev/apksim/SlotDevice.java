@@ -114,7 +114,7 @@ final class SlotDevice {
   /**
    * The app's own locale as its slot keeps it, read before the slot is taken: SimRunner's configuration makes the
    * Application's resources and JVM default that locale, as {@link DeviceControls#applyLaunchOptions} does later.
-   * Null when the slot keeps none, or when --fresh clears it (as {@link #take} does).
+   * Null when the slot keeps none, or when --fresh or --avd-wipe clears it (as {@link #take} does).
    */
   static String launchAppLocale() {
     String pkg = System.getProperty("apksim.package");
@@ -123,6 +123,7 @@ final class SlotDevice {
     try {
       Path slot = Storage.peekDataDir(Path.of(System.getProperty("apksim.cacheRoot")), pkg);
       if (slot == null) return null;
+      if (Host.avdWipeDue(Host.avdWipeMarker(pkg, slot))) return null;  // --avd-wipe clears the slot, as usePersistentDataDir does
       String tags = appLocales(dirFor(slot)).get(pkg);
       if (tags == null || tags.isEmpty()) return null;
       return tags.split(",")[0];  // LocaleManager's first entry is the one that applies

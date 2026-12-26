@@ -830,6 +830,20 @@ drive 'pick cancel' 'wait 1000' >/dev/null
 if drive nodes | grep -qE 'text="(Photos|Fotos)"'; then echo "pick cancel did not close the on-screen picker" >&2; exit 1; fi
 drive nodes | grep -qE 'text="doc: #[0-9]+ cancelled"' \
   || { echo "a cancelled on-screen picker did not answer its request" >&2; exit 1; }
+# The on-screen picker over an activity that goes away: a process death, then a restart. The picker's window goes with the
+# activity, and dismissing a window that is gone threw (PickerScreen.take, found in issue 1 of the review). The app lives
+# on, the picker is gone, and the next picker opens.
+on_picker_open() { drive 'tap 515 1690' 'wait 800' 'tap-text Open doc' 'wait 800' nodes | grep -qE 'text="(Photos|Fotos)"'; }
+on_picker_open || { echo "the on-screen picker did not open before process-death" >&2; exit 1; }
+drive 'process-death' 'wait 1500' >/dev/null
+drive ping | grep -q 'pong' || { echo "process-death with the on-screen picker open ended the app" >&2; exit 1; }
+if drive nodes | grep -qE 'text="(Photos|Fotos)"'; then echo "the on-screen picker stayed up after process-death" >&2; exit 1; fi
+on_picker_open || { echo "no on-screen picker after process-death" >&2; exit 1; }
+drive 'restart' 'wait 1500' >/dev/null
+drive ping | grep -q 'pong' || { echo "restart with the on-screen picker open ended the app" >&2; exit 1; }
+if drive nodes | grep -qE 'text="(Photos|Fotos)"'; then echo "the on-screen picker stayed up after restart" >&2; exit 1; fi
+on_picker_open || { echo "no on-screen picker after restart" >&2; exit 1; }
+drive 'pick cancel' 'wait 800' >/dev/null
 rm -f "$PICK_DOC"
 # So does the answer of one of the app's own activities, recreated with the one that asked it.
 drive 'tap-text Choose trip' 'wait 1000' recreate 'wait 1000' 'tap-text Alps ski trip' 'wait 1000' nodes \
@@ -901,6 +915,29 @@ if [[ -n "$UISERVER" ]]; then
   python3 "$ROOT/scripts/adb-check.py" --log "$OUT/adb-check.log"
   adb disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
 fi
+# cmd connectivity airplane-mode (AdbShell, the path Maestro's airplane steps take): enable takes the network offline and
+# disable brings it back. Through adb when the leg has it, else through the control channel (`network offline|airplane-off`).
+airplane_check() {  # airplane_check PATH: PATH is "adb" or "control"
+  local state
+  if [[ "$1" == adb ]]; then
+    [[ "$(adb -s "localhost:$ADB_PORT" shell cmd connectivity airplane-mode)" == disabled ]] \
+      || { echo "cmd connectivity airplane-mode did not report disabled at start" >&2; exit 1; }
+    adb -s "localhost:$ADB_PORT" shell cmd connectivity airplane-mode enable >/dev/null
+    state="$(drive network)"
+    adb -s "localhost:$ADB_PORT" shell cmd connectivity airplane-mode disable >/dev/null
+  else
+    drive 'network offline' >/dev/null
+    state="$(drive network)"
+    drive 'network airplane-off' >/dev/null
+  fi
+  grep -q ', offline; ' <<< "$state" || { echo "$1: airplane mode enable did not take the network offline: $state" >&2; exit 1; }
+  state="$(drive network)"
+  grep -q ', offline; ' <<< "$state" && { echo "$1: airplane mode disable left the network offline: $state" >&2; exit 1; }
+  echo "airplane mode through $1: enable offline, disable back"
+}
+if command -v adb >/dev/null && adb connect "localhost:$ADB_PORT" 2>/dev/null | grep -q connected; then airplane_check adb
+else airplane_check control; fi
+adb disconnect "localhost:$ADB_PORT" >/dev/null 2>&1 || true
 python3 "$ROOT/scripts/perfetto-check.py" --port "$PORT" --adb-port "$ADB_PORT" --traces /work "$OUT"
 session_gaps
 # `adb install -r` of another build restarts the instance with it (issue 1143). After the gaps: the new process has

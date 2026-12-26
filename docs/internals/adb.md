@@ -437,17 +437,7 @@ the server on 5037, hard-coded in the CLI's dadb (`AndroidDeviceConnection`, `DE
 fake server on the variable's port got no connection from it. So `scripts/maestro.py` still refuses any other port, and
 the flows keep one adb server; a private server per worker would not hide the other devices from Maestro.
 
-The runner's device behaves as a phone for these Maestro steps.
-The window roots are sealed as the system seals its nodes, so a window closing mid-walk gives getChild null, not
-an IllegalStateException (`ShadowSimUiAutomation.rootNode`; bytecode of `AccessibilityNodeInfo.enforceSealed`).
-`cmd connectivity airplane-mode enable|disable` is `network offline` (`setAirplaneMode`) and `network airplane-off`:
-disable ends only airplane mode, and the conditions it replaced come back (a launch's `--network`); with airplane mode
-not on, nothing changes (`Net.airplaneOff`, `Net.beforeAirplane`). The runner starts with
-`--soft-keyboard`, so `hideKeyboard`'s Back closes the keyboard, and `-Dapksim.picker=screen`: a headless file picker
-opens an on-screen picker over the requester with the newest matching files under Pictures, DCIM or Download (30 at most,
-`ActivityResults.matchingFiles`, `PickerScreen`); a tap picks, Back cancels. Its type match is Android's MimeTypeMap
-(`ActivityResults.mimeOf`), so .heic and .mkv match too. After the requester is recreated, the screen moves to the new
-activity (`PickerScreen.moveTo`), so the request stays answerable. An app's own locale is cleared with its slot's
-`app-locales.properties` (`scripts/maestro.py` `clear`). Not done:
-other `cmd` services Maestro may call.
+The runner's device behaves as a phone for these Maestro steps. The window roots are sealed as the system seals its nodes, so a window closing mid-walk gives getChild null, not an IllegalStateException (`ShadowSimUiAutomation.rootNode`; bytecode of `AccessibilityNodeInfo.enforceSealed`). `cmd connectivity airplane-mode enable|disable` is `network offline` (`setAirplaneMode`) and `network airplane-off`: disable ends only airplane mode, and the conditions it replaced come back (a launch's `--network`); with airplane mode not on, nothing changes (`Net.airplaneOff`, `Net.beforeAirplane`).
+
+The runner starts with `--soft-keyboard`, so `hideKeyboard`'s Back closes the keyboard, and `-Dapksim.picker=screen`: a headless file picker opens an on-screen picker over the requester with the newest matching files under Pictures, DCIM or Download (30 at most, `ActivityResults.matchingFiles`, `PickerScreen`); a tap picks, Back cancels. Its type match is Android's MimeTypeMap (`ActivityResults.mimeOf`), so .heic and .mkv match too. After the requester is recreated, the screen moves to the new activity (`PickerScreen.moveTo`), so the request stays answerable. An app's own locale is cleared with its slot's `app-locales.properties` (`scripts/maestro.py` `clear`). Not done: other `cmd` services Maestro may call.
 In the Linux image, `docs/linux-docker.md` "Maestro in Docker" has what to add; the script names every missing thing at once.

@@ -250,8 +250,9 @@ final class ActivityResults {
       picking = r;
       pickingMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false);
       String[] extra = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES);
-      String types = mime + (extra == null ? "" : "," + String.join(",", extra));
       if ("screen".equals(System.getProperty("apksim.picker"))) {
+        // EXTRA_MIME_TYPES narrows the picker when given: it replaces the intent's own type, as a device's picker does.
+        String types = extra != null && extra.length > 0 ? String.join(",", extra) : mime;
         // Posted: the requester's startActivityForResult returns before the picker shows, as on a device.
         new Handler(Looper.getMainLooper()).post(() -> {
           if (picking == r) showScreen(r, matchingFiles(types));

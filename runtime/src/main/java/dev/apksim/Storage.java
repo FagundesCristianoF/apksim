@@ -146,11 +146,6 @@ final class Storage {
   }
 
   /**
-   * The persistent data directory for this instance: the first free of default, instance-1, ... or, with
-   * {@code --data-slots NAME} (apksim serve), of NAME-0, NAME-1, ..., which an ordinary launch never takes, so a
-   * served session's --fresh never empties the owner's own data.
-   */
-  /**
    * The slot {@link #dataDir} takes for the app, found without taking it: the one a restarted app comes back to, else
    * the first slot no instance holds (one not made yet counts). Its lock is tested and released, never kept. For
    * reading the app's locale before the slot is taken (SimRunner's configuration). Null for a bad --data-slots name.
@@ -174,6 +169,11 @@ final class Storage {
     }
   }
 
+  /**
+   * The persistent data directory for this instance: the first free of default, instance-1, ... or, with
+   * {@code --data-slots NAME} (apksim serve), of NAME-0, NAME-1, ..., which an ordinary launch never takes, so a
+   * served session's --fresh never empties the owner's own data.
+   */
   static Path dataDir(Path root, String pkg) throws IOException {
     String name = System.getProperty("apksim.dataSlots");
     if (name != null && !name.matches("[a-z][a-z0-9]{0,15}")) throw new IOException("bad --data-slots name: " + name);

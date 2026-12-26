@@ -25,6 +25,7 @@ import android.window.OnBackInvokedCallback;
 import dev.apksim.gpu.GpuFallbacks;
 import dev.apksim.gpu.TrackedRuntimeShader;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -1820,10 +1821,9 @@ public class Host {
     boolean fresh = Boolean.getBoolean("apksim.fresh") && !Restarts.restarted();
     // --avd-wipe ID: Android Studio's Wipe Data of the AVD this instance is (scripts/avd.sh). Every start passes the last
     // id; a slot whose record is another id still has the data from before the wipe.
+    Path wiped = avdWipeMarker(pkg, data);
+    if (avdWipeDue(wiped)) fresh = true;
     String wipe = System.getProperty("apksim.avdWipe");
-    Path wiped = wipe == null ? null : Path.of(System.getProperty("apksim.cacheRoot"), "avd-wipes", pkg,
-        System.getProperty("apksim.avdName", "avd") + "@" + data.getFileName());
-    if (wiped != null && (!Files.exists(wiped) || !Files.readString(wiped).equals(wipe))) fresh = true;
     if (fresh) Storage.clearDataDir(data);
     // The slot's /sdcard and Settings values (SlotDevice), before onCreate reads them, as a device has them at app start.
     SlotDevice.take(data, fresh, app);
@@ -1841,6 +1841,18 @@ public class Host {
     Path link = RuntimeEnvironment.getTempDirectory().getBasePath().resolve(pkg + "-dataDir");
     Storage.deleteTree(link);
     Files.createSymbolicLink(link, data);
+  }
+
+  /** The marker of a slot's --avd-wipe (the id of the last wipe it saw), or null without --avd-wipe. */
+  static Path avdWipeMarker(String pkg, Path slot) {
+    if (System.getProperty("apksim.avdWipe") == null) return null;
+    return Path.of(System.getProperty("apksim.cacheRoot"), "avd-wipes", pkg,
+        System.getProperty("apksim.avdName", "avd") + "@" + slot.getFileName());
+  }
+
+  /** True when this start wipes the slot: its marker is absent or holds another id than the one asked for now. */
+  static boolean avdWipeDue(Path wiped) throws IOException {
+    return wiped != null && (!Files.exists(wiped) || !Files.readString(wiped).equals(System.getProperty("apksim.avdWipe")));
   }
 
   private static void exit(int code, String reason) {
